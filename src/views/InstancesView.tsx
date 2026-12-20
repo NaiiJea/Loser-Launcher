@@ -205,8 +205,8 @@ export function InstancesView({
   };
 
   return (
-    <div className="flex h-full w-full items-center justify-center p-5 lg:p-7">
-      <div className="glass-panel flex h-full w-full max-w-[1060px] flex-col rounded-2xl overflow-hidden">
+    <div className="flex h-full w-full px-0 py-4 lg:py-5">
+      <div className="flex h-full w-full min-w-0 flex-col overflow-hidden">
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] px-5 py-3.5 shrink-0">
           <div className="flex items-center gap-3">
