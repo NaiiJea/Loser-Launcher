@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { X, Search, Loader2 } from 'lucide-react';
 import { api } from '../lib/tauri';
+import { QUICK_VERSION_THUMBNAILS, getVersionThumbnail } from '../lib/versionThumbnails';
 import type {
   CreateInstanceRequest,
   FabricLoaderVersion,
@@ -106,7 +107,6 @@ export function InstanceModal({
     api
       .getMinecraftVersions()
       .then((list) => setVersions(list))
-      .catch(() => setVersions([]))
       .finally(() => setLoadingVersions(false));
   }, [open, editing, defaults]);
 
@@ -122,7 +122,6 @@ export function InstanceModal({
           setLoaderVersion(stable.version);
         }
       })
-      .catch(() => setFabricVersions([]))
       .finally(() => setLoadingFabric(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, loader, mcVersion]);
@@ -230,12 +229,7 @@ export function InstanceModal({
                   key={item.id}
                   type="button"
                   disabled={!item.enabled}
-                  onClick={() => {
-                    if (item.id !== loader) {
-                      setLoader(item.id);
-                      setLoaderVersion('');
-                    }
-                  }}
+                  onClick={() => setLoader(item.id)}
                   className={`h-8 rounded-lg border font-mono-code text-[10px] font-semibold tracking-wider transition-colors ${
                     !item.enabled
                       ? 'border-white/[0.04] text-zinc-600 cursor-not-allowed'
@@ -252,9 +246,16 @@ export function InstanceModal({
 
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <span className="font-mono-code text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-400">
-                VERSION • <span className="text-[var(--ll-accent)]">{mcVersion}</span>
-              </span>
+              <div className="flex items-center gap-2">
+                <img
+                  src={getVersionThumbnail(mcVersion).src}
+                  alt={mcVersion}
+                  className="h-5 w-8 rounded border border-white/[0.15] object-cover"
+                />
+                <span className="font-mono-code text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-400">
+                  VERSION • <span className="text-[var(--ll-accent)]">{mcVersion}</span>
+                </span>
+              </div>
               <div className="flex items-center gap-0.5 rounded-md border border-white/[0.08] bg-black/40 p-0.5">
                 {(['release', 'snapshot', 'legacy'] as const).map((f) => (
                   <button
@@ -271,6 +272,45 @@ export function InstanceModal({
                   </button>
                 ))}
               </div>
+            </div>
+
+            {/* Lunar / OneClient Quick-Version Thumbnail Strip */}
+            <div className="grid grid-cols-5 gap-1.5">
+              {QUICK_VERSION_THUMBNAILS.map((item) => {
+                const active = mcVersion === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setMcVersion(item.id)}
+                    className={`group relative h-14 overflow-hidden rounded-lg border transition-all cursor-pointer ${
+                      active
+                        ? 'border-[var(--ll-accent)] ring-1 ring-[var(--ll-accent)]/60'
+                        : 'border-white/[0.1] hover:border-white/[0.28]'
+                    }`}
+                  >
+                    <img
+                      src={item.src}
+                      alt={item.label}
+                      className="h-full w-full object-cover opacity-80 group-hover:opacity-100 transition-opacity"
+                    />
+                    <div
+                      className="absolute inset-0 flex flex-col justify-end p-1.5 text-left"
+                      style={{
+                        background:
+                          'linear-gradient(180deg, rgba(6,6,8,0.08) 0%, rgba(6,6,8,0.88) 100%)',
+                      }}
+                    >
+                      <span className="font-mono-code text-[10px] font-bold text-white leading-none">
+                        {item.label}
+                      </span>
+                      <span className="mt-0.5 font-mono-code text-[7.5px] uppercase tracking-wider text-zinc-400 leading-none">
+                        {item.era}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
             </div>
 
             <div className="relative">

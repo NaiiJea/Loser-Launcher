@@ -1,5 +1,5 @@
 use std::collections::{HashSet, VecDeque};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use chrono::Local;
@@ -18,7 +18,6 @@ use crate::error::{LauncherError, LauncherResult};
 const SIGNATURE_PACKS_JSON: &str = include_str!("../../resources/signature_packs.json");
 const MODRINTH_API_BASE: &str = "https://api.modrinth.com/v2";
 const USER_AGENT: &str = "LoserLauncher/0.1.0 (https://github.com/NaiiJea/Loser-Launcher)";
-const MAX_PACK_MODS: usize = 128;
 
 #[derive(Debug, Clone, Deserialize)]
 struct RawSignatureMod {
@@ -79,15 +78,11 @@ pub struct InstallSignaturePackResult {
 struct ModQueueEntry {
     /// Slug or Modrinth project_id
     id_or_slug: String,
-    /// True if `id_or_slug` is a project ID or slug (false if it's only a fallback version_id)
-    has_project_id: bool,
     /// Optional pinned version_id from a required dependency entry
     version_id: Option<String>,
     /// Display label for progress UI
     label: String,
     required: bool,
-    /// If this entry is a dependency of an optional mod, track parent (label, jar_path) for clean rollback
-    parent_optional_file: Option<(String, PathBuf)>,
 }
 
 pub fn load_signature_packs() -> LauncherResult<Vec<SignaturePack>> {
@@ -152,43 +147,13 @@ pub fn extract_required_dependencies(version_json: &Value) -> Vec<(Option<String
         .collect()
 }
 
-/// On Ornithe, mods like AxolotlClient still list Modrinth project `fabric-api` (`P7dR8mSH`)
-/// as a required dependency even though Ornithe Standard Libraries (`osl`, `EHGtwpJv`) provides it.
-pub fn remap_ornithe_dep<'a>(loader_slug: &str, id_or_slug: &'a str) -> &'a str {
-    if loader_slug.eq_ignore_ascii_case("ornithe")
-        && (id_or_slug == "P7dR8mSH" || id_or_slug.eq_ignore_ascii_case("fabric-api"))
-    {
-        return "EHGtwpJv";
-    }
-    id_or_slug
-}
-
-pub fn build_modrinth_version_url(
-    client: &reqwest::Client,
-    project_id_or_slug: &str,
-    mc_version: &str,
-    loader_slug: &str,
-) -> LauncherResult<reqwest::RequestBuilder> {
-    let query_url = format!(
-        "{MODRINTH_API_BASE}/project/{}/version",
-        urlencoding::encode(project_id_or_slug)
-    );
-    Ok(client
-        .get(&query_url)
-        .header("User-Agent", USER_AGENT)
-        .query(&[
-            ("loaders", serde_json::to_string(&vec![loader_slug])?),
-            ("game_versions", serde_json::to_string(&vec![mc_version])?),
-        ]))
-}
-
 async fn resolve_modrinth_version(
     client: &reqwest::Client,
     entry: &ModQueueEntry,
     mc_version: &str,
     loader_slug: &str,
 ) -> LauncherResult<Option<Value>> {
-    // If a dependency pinned an exact version_id, try fetching it first and verify compatibility.
+    // If a dependency pinned an exact version_id, try fetching it first.
     if let Some(vid) = entry.version_id.as_deref() {
         let res = client
             .get(format!("{MODRINTH_API_BASE}/version/{}", urlencoding::encode(vid)))
@@ -196,31 +161,23 @@ async fn resolve_modrinth_version(
             .send()
             .await?;
         if res.status().is_success() {
-            let ver: Value = res.json().await?;
-            let gv_ok = ver
-                .get("game_versions")
-                .and_then(|v| v.as_array())
-                .map(|arr| arr.iter().any(|g| g.as_str() == Some(mc_version)))
-                .unwrap_or(true);
-            let loader_ok = ver
-                .get("loaders")
-                .and_then(|v| v.as_array())
-                .map(|arr| {
-                    arr.iter()
-                        .any(|l| l.as_str().map(|s| s.eq_ignore_ascii_case(loader_slug)).unwrap_or(false))
-                })
-                .unwrap_or(true);
-            if gv_ok && loader_ok {
-                return Ok(Some(ver));
-            }
-        }
-        if !entry.has_project_id {
-            return Ok(None);
+            return Ok(Some(res.json::<Value>().await?));
         }
     }
 
-    let req = build_modrinth_version_url(client, &entry.id_or_slug, mc_version, loader_slug)?;
-    let res = req.send().await?;
+    let query_url = format!(
+        "{MODRINTH_API_BASE}/project/{}/version",
+        urlencoding::encode(&entry.id_or_slug)
+    );
+    let res = client
+        .get(&query_url)
+        .header("User-Agent", USER_AGENT)
+        .query(&[
+            ("loaders", serde_json::to_string(&vec![loader_slug])?),
+            ("game_versions", serde_json::to_string(&vec![mc_version])?),
+        ])
+        .send()
+        .await?;
 
     if res.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(None);
@@ -326,20 +283,18 @@ pub async fn install_signature_pack(
     std::fs::create_dir_all(&mods_dir)?;
 
     let mut queue: VecDeque<ModQueueEntry> = VecDeque::new();
-    let mut seen_keys: HashSet<String> = HashSet::new();
+    let mut queued_keys: HashSet<String> = HashSet::new();
+    let mut seen_project_ids: HashSet<String> = HashSet::new();
 
     for m in &pack.mods {
         if m.required || include_optional {
-            let remapped = remap_ornithe_dep(&loader_slug, &m.slug);
-            let key = remapped.to_lowercase();
-            if seen_keys.insert(key) {
+            let key = m.slug.to_lowercase();
+            if queued_keys.insert(key) {
                 queue.push_back(ModQueueEntry {
-                    id_or_slug: remapped.to_string(),
-                    has_project_id: true,
+                    id_or_slug: m.slug.clone(),
                     version_id: None,
                     label: m.slug.clone(),
                     required: m.required,
-                    parent_optional_file: None,
                 });
             }
         }
@@ -349,7 +304,6 @@ pub async fn install_signature_pack(
     let mut processed = 0usize;
     let mut installed_mods: Vec<InstalledMod> = Vec::new();
     let mut skipped_optional: Vec<String> = Vec::new();
-    let mut skipped_set: HashSet<String> = HashSet::new();
 
     let console_app = app.clone();
     let c_sink: ConsoleSink = Arc::new(move |ev: ConsoleLogEvent| {
@@ -358,15 +312,6 @@ pub async fn install_signature_pack(
 
     while let Some(entry) = queue.pop_front() {
         processed += 1;
-        if processed > MAX_PACK_MODS {
-            if created_new {
-                let _ = state.instances.delete(&instance.id);
-            }
-            return Err(LauncherError::Process(format!(
-                "Signature pack dependency graph exceeded maximum limit ({MAX_PACK_MODS} mods)"
-            )));
-        }
-
         emit_progress(
             &app,
             &pack.id,
@@ -375,24 +320,6 @@ pub async fn install_signature_pack(
             total_planned.max(1),
             false,
         );
-
-        let skip_optional = |reason: &str,
-                             skipped_optional: &mut Vec<String>,
-                             skipped_set: &mut HashSet<String>,
-                             installed_mods: &mut Vec<InstalledMod>| {
-            if let Some((ref parent_label, ref parent_path)) = entry.parent_optional_file {
-                let _ = std::fs::remove_file(parent_path);
-                if let Some(fname) = parent_path.file_name().and_then(|n| n.to_str()) {
-                    installed_mods.retain(|m| m.file_name != fname);
-                }
-                if skipped_set.insert(parent_label.to_lowercase()) {
-                    skipped_optional.push(parent_label.clone());
-                }
-            } else if skipped_set.insert(entry.label.to_lowercase()) {
-                skipped_optional.push(entry.label.clone());
-            }
-            format!("[Signature Packs] Skipped optional mod '{}': {reason}", entry.label)
-        };
 
         let version_opt = match resolve_modrinth_version(
             &state.http,
@@ -410,12 +337,7 @@ pub async fn install_signature_pack(
                     }
                     return Err(err);
                 }
-                let warn_line = skip_optional(
-                    &err.to_string(),
-                    &mut skipped_optional,
-                    &mut skipped_set,
-                    &mut installed_mods,
-                );
+                skipped_optional.push(entry.label.clone());
                 state
                     .process
                     .push_log(
@@ -423,7 +345,10 @@ pub async fn install_signature_pack(
                             instance_id: instance.id.clone(),
                             stream: "launcher".into(),
                             level: LogLevel::WARN,
-                            line: warn_line,
+                            line: format!(
+                                "[Signature Packs] Skipped optional mod '{}': {err}",
+                                entry.label
+                            ),
                             timestamp: Local::now().format("%H:%M:%S").to_string(),
                         },
                         &c_sink,
@@ -443,12 +368,7 @@ pub async fn install_signature_pack(
                     entry.label, pack.mc_version, pack.loader
                 )));
             }
-            let warn_line = skip_optional(
-                &format!("no {} build for {}", pack.loader, pack.mc_version),
-                &mut skipped_optional,
-                &mut skipped_set,
-                &mut installed_mods,
-            );
+            skipped_optional.push(entry.label.clone());
             state
                 .process
                 .push_log(
@@ -456,7 +376,10 @@ pub async fn install_signature_pack(
                         instance_id: instance.id.clone(),
                         stream: "launcher".into(),
                         level: LogLevel::WARN,
-                        line: warn_line,
+                        line: format!(
+                            "[Signature Packs] Skipped optional mod '{}': no {} build for {}",
+                            entry.label, pack.loader, pack.mc_version
+                        ),
                         timestamp: Local::now().format("%H:%M:%S").to_string(),
                     },
                     &c_sink,
@@ -465,123 +388,68 @@ pub async fn install_signature_pack(
             continue;
         };
 
-        // Deduplicate by resolved Modrinth project_id as well as slug
+        // Deduplicate by Modrinth project_id
         if let Some(pid) = selected.get("project_id").and_then(|v| v.as_str()) {
-            let pid_key = pid.to_lowercase();
-            let entry_key = entry.id_or_slug.to_lowercase();
-            if pid_key != entry_key && !seen_keys.insert(pid_key) {
+            if !seen_project_ids.insert(pid.to_string()) {
                 continue;
             }
         }
 
         // Download primary JAR (SHA-1 verified)
-        let dl_result: LauncherResult<(String, PathBuf, u64)> = async {
-            let files = selected
-                .get("files")
-                .and_then(|f| f.as_array())
-                .ok_or_else(|| {
-                    LauncherError::Process(format!("Missing files for '{}'", entry.label))
-                })?;
-            let primary = files
-                .iter()
-                .find(|f| f.get("primary").and_then(|p| p.as_bool()).unwrap_or(false))
-                .or_else(|| files.first())
-                .ok_or_else(|| {
-                    LauncherError::NotFound(format!(
-                        "No downloadable file for '{}'",
-                        entry.label
-                    ))
-                })?;
+        let files = selected
+            .get("files")
+            .and_then(|f| f.as_array())
+            .ok_or_else(|| LauncherError::Process(format!("Missing files for '{}'", entry.label)))?;
+        let primary = files
+            .iter()
+            .find(|f| f.get("primary").and_then(|p| p.as_bool()).unwrap_or(false))
+            .or_else(|| files.first())
+            .ok_or_else(|| {
+                LauncherError::NotFound(format!("No downloadable file for '{}'", entry.label))
+            })?;
 
-            let dl_url = primary
-                .get("url")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| LauncherError::Process("Modrinth file missing URL".into()))?;
-            let file_name = primary
-                .get("filename")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| LauncherError::Process("Modrinth file missing filename".into()))?;
-            validate_safe_filename(file_name)?;
-            let sha1 = primary
-                .get("hashes")
-                .and_then(|h| h.get("sha1"))
-                .and_then(|v| v.as_str());
+        let dl_url = primary
+            .get("url")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| LauncherError::Process("Modrinth file missing URL".into()))?;
+        let file_name = primary
+            .get("filename")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| LauncherError::Process("Modrinth file missing filename".into()))?;
+        validate_safe_filename(file_name)?;
+        let sha1 = primary
+            .get("hashes")
+            .and_then(|h| h.get("sha1"))
+            .and_then(|v| v.as_str());
 
-            let dest = mods_dir.join(file_name);
-            let size_bytes = download_file_verified(&state.http, dl_url, &dest, sha1).await?;
-            Ok((file_name.to_string(), dest, size_bytes))
-        }
-        .await;
-
-        let (file_name, dest, size_bytes) = match dl_result {
-            Ok(v) => v,
-            Err(err) => {
-                if entry.required {
-                    if created_new {
-                        let _ = state.instances.delete(&instance.id);
-                    }
-                    return Err(err);
-                }
-                let warn_line = skip_optional(
-                    &err.to_string(),
-                    &mut skipped_optional,
-                    &mut skipped_set,
-                    &mut installed_mods,
-                );
-                state
-                    .process
-                    .push_log(
-                        ConsoleLogEvent {
-                            instance_id: instance.id.clone(),
-                            stream: "launcher".into(),
-                            level: LogLevel::WARN,
-                            line: warn_line,
-                            timestamp: Local::now().format("%H:%M:%S").to_string(),
-                        },
-                        &c_sink,
-                    )
-                    .await;
-                continue;
-            }
-        };
+        let dest = mods_dir.join(file_name);
+        let size_bytes = download_file_verified(&state.http, dl_url, &dest, sha1).await?;
 
         installed_mods.push(InstalledMod {
             display_name: file_name.trim_end_matches(".jar").to_string(),
-            file_name: file_name.clone(),
+            file_name: file_name.to_string(),
             enabled: true,
             size_bytes,
         });
 
-        // Auto-resolve required dependencies recursively (inheriting optional status from parent)
+        // Auto-resolve required dependencies recursively
         for (dep_pid, dep_vid) in extract_required_dependencies(&selected) {
-            let has_pid = dep_pid.is_some();
-            let raw_lookup = dep_pid.clone().or_else(|| dep_vid.clone());
-            let Some(lookup_orig) = raw_lookup else {
+            if let Some(ref pid) = dep_pid {
+                if seen_project_ids.contains(pid) {
+                    continue;
+                }
+            }
+            let Some(lookup) = dep_pid.clone().or_else(|| dep_vid.clone()) else {
                 continue;
             };
-            let lookup = remap_ornithe_dep(&loader_slug, &lookup_orig).to_string();
             let key = lookup.to_lowercase();
-            let version_override = if lookup != lookup_orig { None } else { dep_vid };
-
-            if seen_keys.insert(key) {
+            if queued_keys.insert(key) {
                 total_planned += 1;
-                let parent_opt = if entry.required {
-                    None
-                } else {
-                    Some(
-                        entry
-                            .parent_optional_file
-                            .clone()
-                            .unwrap_or_else(|| (entry.label.clone(), dest.clone())),
-                    )
-                };
                 queue.push_back(ModQueueEntry {
                     id_or_slug: lookup.clone(),
-                    has_project_id: has_pid,
-                    version_id: version_override,
+                    version_id: dep_vid,
                     label: format!("dep:{lookup}"),
-                    required: entry.required,
-                    parent_optional_file: parent_opt,
+                    required: true,
                 });
             }
         }
@@ -616,8 +484,6 @@ mod tests {
         assert_eq!(packs[0].id, "loser-pvp-1-8-9");
         assert_eq!(packs[0].loader, "ornithe");
         assert_eq!(packs[0].mc_version, "1.8.9");
-        assert!(packs[0].mods.iter().any(|m| m.slug == "osl"));
-        assert!(packs[0].mods.iter().any(|m| m.slug == "moehreag-legacy-lwjgl3"));
         assert_eq!(packs[1].id, "loser-modern-pvp");
         assert_eq!(packs[2].id, "loser-smp-plus");
         assert_eq!(packs[3].id, "loser-lite");
@@ -645,28 +511,5 @@ mod tests {
         assert_eq!(reqs.len(), 2);
         assert_eq!(reqs[0], (Some("P7dR8mSH".into()), None));
         assert_eq!(reqs[1], (Some("req2".into()), Some("v2".into())));
-    }
-
-    #[test]
-    fn remaps_fabric_api_to_osl_on_ornithe() {
-        assert_eq!(remap_ornithe_dep("ornithe", "P7dR8mSH"), "EHGtwpJv");
-        assert_eq!(remap_ornithe_dep("ornithe", "fabric-api"), "EHGtwpJv");
-        assert_eq!(remap_ornithe_dep("fabric", "P7dR8mSH"), "P7dR8mSH");
-        assert_eq!(remap_ornithe_dep("ornithe", "argentum"), "argentum");
-    }
-
-    #[test]
-    fn url_encodes_modrinth_version_query_params() {
-        let client = reqwest::Client::new();
-        let req = build_modrinth_version_url(&client, "sodium", "1.21.11", "fabric")
-            .unwrap()
-            .build()
-            .unwrap();
-        let query = req.url().query().unwrap_or("");
-        assert!(query.contains("loaders=%5B%22fabric%22%5D"), "query was: {query}");
-        assert!(
-            query.contains("game_versions=%5B%221.21.11%22%5D"),
-            "query was: {query}"
-        );
     }
 }

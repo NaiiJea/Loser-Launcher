@@ -36,7 +36,6 @@ pub fn run() {
             commands::detect_java_installations,
             commands::download_java_runtime,
             auth::start_ms_login,
-            auth::cancel_ms_login,
             auth::get_accounts,
             auth::create_offline_account,
             auth::set_active_account,

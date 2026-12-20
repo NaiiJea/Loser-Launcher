@@ -11,7 +11,7 @@ use sha1::{Digest, Sha1};
 
 use crate::core::events::{DownloadProgressEvent, ProgressSink};
 use crate::core::instances::Instance;
-use crate::core::loaders::{get_loader, maven_coord_to_path, ModLoaderKind};
+use crate::core::loaders::{get_loader, maven_coord_to_path};
 use crate::core::paths::AppPaths;
 use crate::error::{LauncherError, LauncherResult};
 
@@ -193,23 +193,9 @@ pub async fn download_file_verified(
                 }
             }
 
-            let fname = dest
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("download");
-            let tmp = dest.with_file_name(format!(".{fname}.{}.tmp", uuid::Uuid::new_v4()));
+            let tmp = dest.with_extension("tmp");
             std::fs::write(&tmp, &bytes)?;
-            if let Err(err) = std::fs::rename(&tmp, dest) {
-                if dest.exists() && std::fs::remove_file(dest).is_ok() {
-                    if let Err(retry_err) = std::fs::rename(&tmp, dest) {
-                        let _ = std::fs::remove_file(&tmp);
-                        return Err(retry_err.into());
-                    }
-                } else {
-                    let _ = std::fs::remove_file(&tmp);
-                    return Err(err.into());
-                }
-            }
+            std::fs::rename(&tmp, dest)?;
             Ok::<u64, LauncherError>(bytes.len() as u64)
         }
         .await;
@@ -235,12 +221,7 @@ async fn run_concurrent_downloads(
     stage: &str,
     progress: &ProgressSink,
 ) -> LauncherResult<u64> {
-    let mut seen_dest = HashSet::new();
-    let deduped: Vec<DownloadTask> = tasks
-        .into_iter()
-        .filter(|t| seen_dest.insert(t.dest.clone()))
-        .collect();
-    let total = deduped.len();
+    let total = tasks.len();
     if total == 0 {
         return Ok(0);
     }
@@ -251,7 +232,7 @@ async fn run_concurrent_downloads(
     let stage_name = stage.to_string();
     let sink = progress.clone();
 
-    let results: Vec<LauncherResult<()>> = stream::iter(deduped.into_iter().map(|task| {
+    let results: Vec<LauncherResult<()>> = stream::iter(tasks.into_iter().map(|task| {
         let client_inner = client_ref.clone();
         let completed_inner = completed.clone();
         let bytes_inner = total_bytes.clone();
@@ -341,82 +322,6 @@ fn extract_argument_list(node: Option<&Value>, os_name: &str, arch: &str) -> Vec
     out
 }
 
-/// Extract `groupId:artifactId[:classifier]` from a Maven coordinate so loader-supplied
-/// libraries take precedence over older Mojang libraries with the same artifact identity.
-pub fn maven_ga_key(coord: &str) -> Option<String> {
-    let base = coord.split('@').next().unwrap_or(coord);
-    let mut parts = base.split(':');
-    let group = parts.next()?;
-    let artifact = parts.next()?;
-    let _version = parts.next()?;
-    let classifier = parts.next().filter(|c| !c.is_empty());
-    Some(match classifier {
-        Some(c) => format!("{group}:{artifact}:{c}"),
-        None => format!("{group}:{artifact}"),
-    })
-}
-
-/// Inspect enabled `.jar` files in `game_dir/mods` for their highest non-multi-release
-/// JVM `.class` major version and snap it to the required Adoptium Temurin major version.
-pub fn detect_mods_min_java_major(game_dir: &Path) -> Option<u32> {
-    let mods_dir = game_dir.join("mods");
-    let entries = std::fs::read_dir(mods_dir).ok()?;
-    let mut max_class_major: u16 = 0;
-
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if !path.is_file() {
-            continue;
-        }
-        let is_jar = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .map(|s| s.ends_with(".jar"))
-            .unwrap_or(false);
-        if !is_jar {
-            continue;
-        }
-        let Ok(file) = std::fs::File::open(&path) else {
-            continue;
-        };
-        let Ok(mut archive) = zip::ZipArchive::new(file) else {
-            continue;
-        };
-        for i in 0..archive.len() {
-            let Ok(mut zentry) = archive.by_index(i) else {
-                continue;
-            };
-            let name = zentry.name();
-            if !name.ends_with(".class") || name.starts_with("META-INF/versions/") {
-                continue;
-            }
-            let mut header = [0u8; 8];
-            if zentry.read_exact(&mut header).is_ok()
-                && header[0..4] == [0xCA, 0xFE, 0xBA, 0xBE]
-            {
-                let major = u16::from_be_bytes([header[6], header[7]]);
-                if major > max_class_major {
-                    max_class_major = major;
-                }
-            }
-        }
-    }
-
-    if max_class_major < 52 {
-        return None;
-    }
-    let java_ver = (max_class_major - 44) as u32;
-    Some(if java_ver > 21 {
-        25
-    } else if java_ver > 17 {
-        21
-    } else if java_ver > 8 {
-        17
-    } else {
-        8
-    })
-}
-
 pub async fn prepare_instance_files(
     client: &reqwest::Client,
     paths: &AppPaths,
@@ -468,23 +373,12 @@ pub async fn prepare_instance_files(
     };
     let version_json: Value = serde_json::from_str(&version_json_text)?;
 
-    // Required Java major version (legacy Vanilla/Forge -> Java 8; Ornithe -> Java 17+;
-    // non-Vanilla loaders upgrade further if installed mods contain newer bytecode).
-    let mut java_major_version = version_json
+    // Required Java major version (legacy versions omit javaVersion -> Java 8)
+    let java_major_version = version_json
         .get("javaVersion")
         .and_then(|j| j.get("majorVersion"))
         .and_then(|v| v.as_u64())
         .unwrap_or(8) as u32;
-    if instance.loader == ModLoaderKind::Ornithe && java_major_version < 17 {
-        java_major_version = 17;
-    }
-    if instance.loader != ModLoaderKind::Vanilla {
-        if let Some(mod_java) = detect_mods_min_java_major(Path::new(&instance.game_dir)) {
-            if mod_java > java_major_version {
-                java_major_version = mod_java;
-            }
-        }
-    }
 
     // 2. Client JAR
     let client_dl = version_json
@@ -509,94 +403,59 @@ pub async fn prepare_instance_files(
     });
     download_file_verified(client, client_url, &client_jar_path, client_sha1).await?;
 
-    // 3. Resolve active ModLoader (Vanilla / Fabric / Ornithe) BEFORE assembling classpath
-    //    so loader libraries take precedence over older Mojang libraries (e.g. ASM).
-    let loader_impl = get_loader(instance.loader)?;
-    let loader_patch = loader_impl
-        .resolve_profile(client, &instance.mc_version, instance.loader_version.as_deref())
-        .await?;
+    // 3. Libraries & OS natives
+    let natives_dir = PathBuf::from(&instance.game_dir)
+        .join("natives")
+        .join(&instance.mc_version);
+    std::fs::create_dir_all(&natives_dir)?;
 
     let mut lib_tasks: Vec<DownloadTask> = Vec::new();
     let mut native_jars: Vec<PathBuf> = Vec::new();
     let mut classpath_set: HashSet<PathBuf> = HashSet::new();
     let mut classpath: Vec<PathBuf> = Vec::new();
-    let mut loader_ga: HashSet<String> = HashSet::new();
-
-    for lib in loader_patch.libraries {
-        if let Some(ga) = maven_ga_key(&lib.name) {
-            loader_ga.insert(ga);
-        }
-        let dest = paths.libraries_dir().join(&lib.path);
-        lib_tasks.push(DownloadTask {
-            url: lib.url,
-            dest: dest.clone(),
-            sha1: lib.sha1,
-            label: lib.name,
-        });
-        if classpath_set.insert(dest.clone()) {
-            classpath.push(dest);
-        }
-    }
-
-    // 4. Mojang libraries & OS natives
-    let natives_dir = PathBuf::from(&instance.game_dir)
-        .join("natives")
-        .join(&instance.mc_version);
-    std::fs::create_dir_all(&natives_dir)?;
 
     if let Some(libs) = version_json.get("libraries").and_then(|l| l.as_array()) {
         for lib in libs {
             if !rules_allow_os(lib.get("rules"), os_name, arch) {
                 continue;
             }
-            let lib_name = lib.get("name").and_then(|v| v.as_str());
-            let overridden_by_loader = lib_name
-                .and_then(maven_ga_key)
-                .map(|ga| loader_ga.contains(&ga))
-                .unwrap_or(false);
-
-            // Main artifact (skip if loader supplied a newer version of the same Maven artifact)
-            if !overridden_by_loader {
-                if let Some(artifact) = lib.get("downloads").and_then(|d| d.get("artifact")) {
-                    if let (Some(url), Some(rel)) = (
-                        artifact.get("url").and_then(|v| v.as_str()),
-                        artifact.get("path").and_then(|v| v.as_str()),
-                    ) {
-                        let dest = paths.libraries_dir().join(rel);
-                        let sha1 = artifact
-                            .get("sha1")
-                            .and_then(|v| v.as_str())
-                            .map(|s| s.to_string());
-                        lib_tasks.push(DownloadTask {
-                            url: url.to_string(),
-                            dest: dest.clone(),
-                            sha1,
-                            label: rel.to_string(),
-                        });
-                        if classpath_set.insert(dest.clone()) {
-                            classpath.push(dest);
-                        }
+            // Main artifact
+            if let Some(artifact) = lib.get("downloads").and_then(|d| d.get("artifact")) {
+                if let (Some(url), Some(rel)) = (
+                    artifact.get("url").and_then(|v| v.as_str()),
+                    artifact.get("path").and_then(|v| v.as_str()),
+                ) {
+                    let dest = paths.libraries_dir().join(rel);
+                    let sha1 = artifact.get("sha1").and_then(|v| v.as_str()).map(|s| s.to_string());
+                    lib_tasks.push(DownloadTask {
+                        url: url.to_string(),
+                        dest: dest.clone(),
+                        sha1,
+                        label: rel.to_string(),
+                    });
+                    if classpath_set.insert(dest.clone()) {
+                        classpath.push(dest);
                     }
-                } else if let Some(name) = lib_name {
-                    if let Ok(rel) = maven_coord_to_path(name) {
-                        let url = format!(
-                            "{}/{}",
-                            lib.get("url")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or("https://libraries.minecraft.net")
-                                .trim_end_matches('/'),
-                            rel
-                        );
-                        let dest = paths.libraries_dir().join(&rel);
-                        lib_tasks.push(DownloadTask {
-                            url,
-                            dest: dest.clone(),
-                            sha1: None,
-                            label: rel,
-                        });
-                        if classpath_set.insert(dest.clone()) {
-                            classpath.push(dest);
-                        }
+                }
+            } else if let Some(name) = lib.get("name").and_then(|v| v.as_str()) {
+                if let Ok(rel) = maven_coord_to_path(name) {
+                    let url = format!(
+                        "{}/{}",
+                        lib.get("url")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("https://libraries.minecraft.net")
+                            .trim_end_matches('/'),
+                        rel
+                    );
+                    let dest = paths.libraries_dir().join(&rel);
+                    lib_tasks.push(DownloadTask {
+                        url,
+                        dest: dest.clone(),
+                        sha1: None,
+                        label: rel,
+                    });
+                    if classpath_set.insert(dest.clone()) {
+                        classpath.push(dest);
                     }
                 }
             }
@@ -631,6 +490,25 @@ pub async fn prepare_instance_files(
                     }
                 }
             }
+        }
+    }
+
+    // 4. Resolve active ModLoader (Vanilla / Fabric)
+    let loader_impl = get_loader(instance.loader)?;
+    let loader_patch = loader_impl
+        .resolve_profile(client, &instance.mc_version, instance.loader_version.as_deref())
+        .await?;
+
+    for lib in loader_patch.libraries {
+        let dest = paths.libraries_dir().join(&lib.path);
+        lib_tasks.push(DownloadTask {
+            url: lib.url,
+            dest: dest.clone(),
+            sha1: lib.sha1,
+            label: lib.name,
+        });
+        if classpath_set.insert(dest.clone()) {
+            classpath.push(dest);
         }
     }
 
@@ -784,37 +662,5 @@ mod tests {
         ]);
         assert!(rules_allow_os(Some(&linux_only), "linux", "64"));
         assert!(!rules_allow_os(Some(&linux_only), "windows", "64"));
-    }
-
-    #[test]
-    fn extracts_maven_group_artifact_key() {
-        assert_eq!(
-            maven_ga_key("org.ow2.asm:asm:9.10.1"),
-            Some("org.ow2.asm:asm".into())
-        );
-        assert_eq!(
-            maven_ga_key("org.lwjgl:lwjgl:3.3.3:natives-windows@jar"),
-            Some("org.lwjgl:lwjgl:natives-windows".into())
-        );
-    }
-
-    #[test]
-    fn detects_java_25_from_mod_jar_class_version_69() {
-        use std::io::Write;
-        let tmp = tempfile::tempdir().unwrap();
-        let mods_dir = tmp.path().join("mods");
-        std::fs::create_dir_all(&mods_dir).unwrap();
-
-        let jar_path = mods_dir.join("modern-mod.jar");
-        let file = std::fs::File::create(&jar_path).unwrap();
-        let mut zip = zip::ZipWriter::new(file);
-        let opts = zip::write::SimpleFileOptions::default();
-        zip.start_file("dev/test/Main.class", opts).unwrap();
-        // 0xCAFEBABE, minor=0, major=69 (Java 25)
-        zip.write_all(&[0xCA, 0xFE, 0xBA, 0xBE, 0x00, 0x00, 0x00, 69])
-            .unwrap();
-        zip.finish().unwrap();
-
-        assert_eq!(detect_mods_min_java_major(tmp.path()), Some(25));
     }
 }

@@ -6,7 +6,7 @@ import {
   WalkingAnimation,
   RunningAnimation,
 } from 'skinview3d';
-import { api, isTauriRuntime, resolveBackgroundSrc } from '../lib/tauri';
+import { api, resolveBackgroundSrc } from '../lib/tauri';
 import type { Account, SavedSkin } from '../types/launcher';
 
 interface SkinsViewProps {
@@ -18,11 +18,12 @@ type AnimMode = 'idle' | 'walk' | 'run';
 type SkinModel = 'classic' | 'slim';
 
 export function SkinsView({ activeAccount, onNotify }: SkinsViewProps) {
-  const stageRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
   const viewerRef = useRef<SkinViewer | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [skins, setSkins] = useState<SavedSkin[]>([]);
+  const [selectedPath, setSelectedPath] = useState<string>('');
   const [selectedSkin, setSelectedSkin] = useState<SavedSkin | null>(null);
   const [anim, setAnim] = useState<AnimMode>('idle');
   const [variant, setVariant] = useState<SkinModel>('classic');
@@ -30,40 +31,36 @@ export function SkinsView({ activeAccount, onNotify }: SkinsViewProps) {
   const [applying, setApplying] = useState(false);
   const [webglFallback, setWebglFallback] = useState(false);
 
-  const activeSkinUrl = selectedSkin
-    ? resolveBackgroundSrc(selectedSkin.path)
-    : activeAccount
-      ? `https://mc-heads.net/skin/${encodeURIComponent(activeAccount.username)}`
-      : null;
-
   const loadSkins = async () => {
     const list = await api.listSavedSkins();
     setSkins(list);
-    setSelectedSkin((prev) => {
-      if (prev && list.some((s) => s.fileName === prev.fileName)) return prev;
-      return null;
-    });
+    if (list.length > 0 && !selectedSkin) {
+      setSelectedSkin(list[0]);
+      setSelectedPath(list[0].path);
+    } else if (!selectedSkin && activeAccount) {
+      setSelectedPath(`https://mc-heads.net/skin/${encodeURIComponent(activeAccount.username)}`);
+    }
   };
 
   useEffect(() => {
     loadSkins().catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Initialize skinview3d on a fresh canvas element and force WebGL context release on unmount
+  // Initialize skinview3d viewer safely
   useEffect(() => {
-    const stage = stageRef.current;
-    if (!stage) return undefined;
-    const canvas = document.createElement('canvas');
-    canvas.className = 'cursor-grab active:cursor-grabbing max-h-full max-w-full';
-    stage.appendChild(canvas);
-
-    let viewer: SkinViewer | null = null;
+    const canvas = canvasRef.current;
+    if (!canvas) return undefined;
     try {
-      viewer = new SkinViewer({
+      const viewer = new SkinViewer({
         canvas,
-        width: 290,
-        height: 350,
-        skin: activeSkinUrl ?? undefined,
+        width: 320,
+        height: 390,
+        skin: selectedPath
+          ? resolveBackgroundSrc(selectedPath) ?? undefined
+          : activeAccount
+            ? `https://mc-heads.net/skin/${encodeURIComponent(activeAccount.username)}`
+            : undefined,
       });
       viewer.autoRotate = true;
       viewer.autoRotateSpeed = 0.55;
@@ -71,35 +68,33 @@ export function SkinsView({ activeAccount, onNotify }: SkinsViewProps) {
       viewer.animation = new IdleAnimation();
       viewerRef.current = viewer;
       setWebglFallback(false);
+
+      return () => {
+        viewer.dispose();
+        viewerRef.current = null;
+      };
     } catch {
-      canvas.remove();
       setWebglFallback(true);
       return undefined;
     }
-
-    return () => {
-      viewerRef.current = null;
-      if (viewer) {
-        try {
-          viewer.dispose();
-          (viewer.renderer as unknown as { forceContextLoss?: () => void })?.forceContextLoss?.();
-        } catch {
-          // Ignore WebGL teardown errors
-        }
-      }
-      canvas.remove();
-    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Sync skin URL & model variant (also updates when switching activeAccount)
+  // Sync skin URL & model variant
   useEffect(() => {
     const viewer = viewerRef.current;
-    if (!viewer || !activeSkinUrl) return;
-    viewer
-      .loadSkin(activeSkinUrl, { model: variant === 'slim' ? 'slim' : 'default' })
-      .catch(() => {});
-  }, [activeSkinUrl, variant]);
+    if (!viewer) return;
+    const url = selectedPath
+      ? resolveBackgroundSrc(selectedPath)
+      : activeAccount
+        ? `https://mc-heads.net/skin/${encodeURIComponent(activeAccount.username)}`
+        : null;
+    if (url) {
+      viewer
+        .loadSkin(url, { model: variant === 'slim' ? 'slim' : 'default' })
+        .catch(() => {});
+    }
+  }, [selectedPath, variant, activeAccount]);
 
   // Sync animation
   useEffect(() => {
@@ -145,17 +140,12 @@ export function SkinsView({ activeAccount, onNotify }: SkinsViewProps) {
   }, [capeEnabled]);
 
   const handleImport = async () => {
-    if (isTauriRuntime()) {
-      try {
-        const native = await api.importSkin();
-        if (native) {
-          await loadSkins();
-          setSelectedSkin(native);
-          onNotify(`IMPORTED ${native.name}`);
-        }
-      } catch (err) {
-        onNotify(err instanceof Error ? err.message : 'IMPORT FAILED', 'error');
-      }
+    const native = await api.importSkin();
+    if (native) {
+      await loadSkins();
+      setSelectedSkin(native);
+      setSelectedPath(native.path);
+      onNotify(`IMPORTED ${native.name}`);
       return;
     }
     fileInputRef.current?.click();
@@ -167,15 +157,12 @@ export function SkinsView({ activeAccount, onNotify }: SkinsViewProps) {
     const reader = new FileReader();
     reader.onload = async () => {
       if (typeof reader.result === 'string') {
-        try {
-          const added = await api.importSkin(null, { name: file.name, dataUrl: reader.result });
-          if (added) {
-            await loadSkins();
-            setSelectedSkin(added);
-            onNotify(`IMPORTED ${added.name}`);
-          }
-        } catch (err) {
-          onNotify(err instanceof Error ? err.message : 'IMPORT FAILED', 'error');
+        const added = await api.importSkin(null, { name: file.name, dataUrl: reader.result });
+        if (added) {
+          await loadSkins();
+          setSelectedSkin(added);
+          setSelectedPath(added.path);
+          onNotify(`IMPORTED ${added.name}`);
         }
       }
     };
@@ -184,17 +171,14 @@ export function SkinsView({ activeAccount, onNotify }: SkinsViewProps) {
   };
 
   const handleDelete = async (skin: SavedSkin) => {
-    try {
-      await api.deleteSkin(skin.fileName);
-      const next = skins.filter((s) => s.fileName !== skin.fileName);
-      setSkins(next);
-      if (selectedSkin?.fileName === skin.fileName) {
-        setSelectedSkin(null);
-      }
-      onNotify(`DELETED ${skin.name}`);
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'DELETE FAILED', 'error');
+    await api.deleteSkin(skin.fileName);
+    const next = skins.filter((s) => s.fileName !== skin.fileName);
+    setSkins(next);
+    if (selectedSkin?.fileName === skin.fileName) {
+      setSelectedSkin(next[0] ?? null);
+      setSelectedPath(next[0]?.path ?? '');
     }
+    onNotify(`DELETED ${skin.name}`);
   };
 
   const handleApply = async () => {
@@ -212,18 +196,20 @@ export function SkinsView({ activeAccount, onNotify }: SkinsViewProps) {
 
   return (
     <div className="flex h-full w-full items-center justify-center p-5 lg:p-7">
-      <div className="glass-panel flex h-full w-full max-w-[1020px] flex-col rounded-2xl overflow-hidden">
+      <div className="glass-panel flex h-full w-full max-w-[1060px] flex-col rounded-2xl overflow-hidden">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-3.5 shrink-0">
-          <div className="flex items-center gap-3 min-w-0">
+        <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-3.5">
+          <div className="flex items-center gap-3">
             <h1 className="font-display text-[15px] font-bold uppercase tracking-[0.16em] text-white">
               SKINS
             </h1>
-            <span className="truncate rounded bg-white/[0.07] px-2 py-0.5 font-mono-code text-[10px] uppercase tracking-wider text-[var(--ll-accent)]">
-              {selectedSkin?.name ?? activeAccount?.username ?? 'NONE'}
-            </span>
+            {selectedSkin && (
+              <span className="rounded bg-white/[0.07] px-2 py-0.5 font-mono-code text-[10px] uppercase tracking-wider text-[var(--ll-accent)]">
+                {selectedSkin.name}
+              </span>
+            )}
           </div>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2">
             <input
               ref={fileInputRef}
               type="file"
@@ -256,18 +242,16 @@ export function SkinsView({ activeAccount, onNotify }: SkinsViewProps) {
         {/* 2-Column Body */}
         <div className="grid flex-1 min-h-0 grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-white/[0.08]">
           {/* Left: Interactive 3D Viewer */}
-          <div className="flex flex-col min-h-0 items-center justify-between p-4 lg:p-5 gap-3">
-            <div className="ll-card relative flex flex-1 w-full max-w-[360px] items-center justify-center rounded-xl overflow-hidden min-h-[220px]">
+          <div className="flex flex-col items-center justify-between p-5 gap-4">
+            <div className="ll-card relative flex flex-1 w-full max-w-[360px] items-center justify-center rounded-xl overflow-hidden min-h-[280px]">
               {webglFallback ? (
                 <div className="flex flex-col items-center gap-3 text-zinc-500">
-                  {selectedSkin || activeAccount ? (
+                  {selectedSkin ? (
                     <img
-                      src={`https://mc-heads.net/body/${encodeURIComponent(
-                        selectedSkin?.name ?? activeAccount?.username ?? 'Steve'
-                      )}/160`}
-                      alt={selectedSkin?.name ?? activeAccount?.username ?? 'Skin'}
+                      src={`https://mc-heads.net/body/${encodeURIComponent(selectedSkin.name)}/160`}
+                      alt={selectedSkin.name}
                       style={{ imageRendering: 'pixelated' }}
-                      className="h-44 object-contain"
+                      className="h-52 object-contain"
                     />
                   ) : (
                     <User className="h-14 w-14" />
@@ -277,7 +261,7 @@ export function SkinsView({ activeAccount, onNotify }: SkinsViewProps) {
                   </span>
                 </div>
               ) : (
-                <div ref={stageRef} className="flex h-full w-full items-center justify-center" />
+                <canvas ref={canvasRef} className="cursor-grab active:cursor-grabbing max-h-[380px]" />
               )}
             </div>
 
@@ -349,9 +333,8 @@ export function SkinsView({ activeAccount, onNotify }: SkinsViewProps) {
                     <div
                       key={skin.fileName}
                       onClick={() => {
-                        setSelectedSkin((prev) =>
-                          prev?.fileName === skin.fileName ? null : skin
-                        );
+                        setSelectedSkin(skin);
+                        setSelectedPath(skin.path);
                       }}
                       className={`group relative flex flex-col items-center gap-2 rounded-xl p-3 cursor-pointer transition-all ${
                         active ? 'll-card-active' : 'll-card hover:border-white/[0.18]'

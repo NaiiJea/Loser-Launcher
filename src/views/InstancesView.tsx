@@ -11,6 +11,8 @@ import {
   FileArchive,
 } from 'lucide-react';
 import { api, formatPlaytime, isTauriRuntime } from '../lib/tauri';
+import { PackIcon } from '../components/PackIcon';
+import { getVersionThumbnail } from '../lib/versionThumbnails';
 import type {
   ContentPackItem,
   ContentPackKind,
@@ -104,56 +106,6 @@ export function InstancesView({
   useEffect(() => {
     loadContent();
   }, [loadContent]);
-
-  useEffect(() => {
-    if (!isTauriRuntime() || !selectedInstance || contentTab === 'mods') {
-      return undefined;
-    }
-    let active = true;
-    let unsub: (() => void) | null = null;
-    const instId = selectedInstance.id;
-    const kind = contentTab;
-
-    api
-      .onFileDrop(async (paths, state) => {
-        if (!active) return;
-        if (state === 'over') {
-          setDragging(true);
-          return;
-        }
-        setDragging(false);
-        if (state !== 'drop' || paths.length === 0) return;
-
-        let count = 0;
-        for (const p of paths) {
-          if (!p.toLowerCase().endsWith('.zip')) continue;
-          try {
-            const added = await api.importContentPack(instId, kind, p);
-            if (added) count++;
-          } catch {
-            // Skip individual invalid files in multi-file drops
-          }
-        }
-        if (!active) return;
-        if (count > 0) {
-          await loadContent();
-          onNotify?.(`IMPORTED ${count}`);
-        } else {
-          onNotify?.('ZIP ONLY', 'error');
-        }
-      })
-      .then((u) => {
-        if (active) unsub = u;
-        else u();
-      })
-      .catch(() => {});
-
-    return () => {
-      active = false;
-      setDragging(false);
-      unsub?.();
-    };
-  }, [selectedInstance, contentTab, loadContent, onNotify]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -301,26 +253,54 @@ export function InstancesView({
                 const isSelected = inst.id === selectedInstance?.id;
                 const confirming = confirmDeleteId === inst.id;
                 const pt = formatPlaytime(inst.totalPlaytimeSecs);
+                const thumb = getVersionThumbnail(inst.mcVersion);
                 return (
                   <div
                     key={inst.id}
                     onClick={() => onSelect(inst.id)}
-                    className={`flex flex-col justify-between gap-3.5 rounded-xl border p-4 cursor-pointer transition-all ${
+                    className={`flex flex-col justify-between rounded-xl border overflow-hidden cursor-pointer transition-all ${
                       isSelected
                         ? 'll-card-active'
                         : 'll-card hover:border-white/[0.16]'
                     }`}
                   >
-                    <div className="space-y-2.5">
-                      <div className="flex items-start justify-between gap-2">
-                        <h2 className="font-display text-[15px] font-semibold text-zinc-100 truncate">
-                          {inst.name}
-                        </h2>
+                    {/* Version Thumbnail Banner */}
+                    <div className="relative h-20 w-full overflow-hidden border-b border-white/[0.07] bg-black">
+                      <img
+                        src={thumb.src}
+                        alt={inst.mcVersion}
+                        className="h-full w-full object-cover object-center opacity-90"
+                      />
+                      <div
+                        className="absolute inset-0"
+                        style={{
+                          background:
+                            'linear-gradient(180deg, rgba(6,6,8,0.06) 0%, rgba(6,6,8,0.50) 64%, rgba(6,6,8,0.92) 100%)',
+                        }}
+                      />
+
+                      <div className="absolute right-2.5 top-2 flex items-center gap-1.5">
+                        {inst.signaturePackId && (
+                          <div className="flex h-6 w-6 items-center justify-center rounded-md border border-white/[0.16] bg-black/75 backdrop-blur-sm">
+                            <PackIcon packId={inst.signaturePackId} size={18} />
+                          </div>
+                        )}
                         {isSelected && (
-                          <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--ll-accent)] mt-1.5" />
+                          <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--ll-accent)] ring-2 ring-black/60" />
                         )}
                       </div>
 
+                      <div className="absolute bottom-2 left-3 right-3 flex items-end justify-between gap-2">
+                        <h2 className="font-display text-[14.5px] font-bold text-white truncate drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)]">
+                          {inst.name}
+                        </h2>
+                        <span className="shrink-0 rounded bg-black/75 border border-white/[0.1] px-1.5 py-[1px] font-mono-code text-[9.5px] font-semibold uppercase text-zinc-200">
+                          {pt}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col gap-3 p-3.5 pt-2.5">
                       <div className="flex flex-wrap items-center gap-1.5 font-mono-code text-[10px] font-semibold uppercase tracking-wider">
                         <span className="rounded bg-white/[0.08] px-2 py-0.5 text-zinc-100">
                           {inst.mcVersion}
@@ -337,65 +317,62 @@ export function InstancesView({
                         <span className="rounded bg-white/[0.05] px-2 py-0.5 text-zinc-400">
                           {formatGb(inst.ramMaxMb)}
                         </span>
-                        <span className="rounded bg-white/[0.05] px-2 py-0.5 text-zinc-300">
-                          {pt}
-                        </span>
                       </div>
-                    </div>
 
-                    <div
-                      className="flex items-center gap-1.5 border-t border-white/[0.07] pt-3"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => onLaunch(inst.id)}
-                        className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg accent-btn px-3 font-display text-[11px] font-bold uppercase tracking-[0.12em] disabled:opacity-40 transition-colors cursor-pointer"
+                      <div
+                        className="flex items-center gap-1.5 border-t border-white/[0.07] pt-2.5"
+                        onClick={(e) => e.stopPropagation()}
                       >
-                        <Play className="h-3 w-3 fill-current" />
-                        PLAY
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onOpenFolder(inst.id)}
-                        className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/[0.09] text-zinc-400 hover:bg-white/[0.07] hover:text-zinc-100 transition-colors cursor-pointer"
-                        title="Folder"
-                        aria-label="Open folder"
-                      >
-                        <FolderOpen className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onEdit(inst)}
-                        className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/[0.09] text-zinc-400 hover:bg-white/[0.07] hover:text-zinc-100 transition-colors cursor-pointer"
-                        title="Settings"
-                        aria-label="Edit profile"
-                      >
-                        <SlidersHorizontal className="h-3.5 w-3.5" />
-                      </button>
-                      {confirming ? (
                         <button
                           type="button"
-                          onClick={() => {
-                            setConfirmDeleteId(null);
-                            onDelete(inst);
-                          }}
-                          className="h-8 rounded-lg bg-[#EF4444] px-2.5 font-mono-code text-[10px] font-bold uppercase text-white hover:bg-red-600 cursor-pointer"
+                          disabled={busy}
+                          onClick={() => onLaunch(inst.id)}
+                          className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg accent-btn px-3 font-display text-[11px] font-bold uppercase tracking-[0.12em] disabled:opacity-40 transition-colors cursor-pointer"
                         >
-                          DEL
+                          <Play className="h-3 w-3 fill-current" />
+                          PLAY
                         </button>
-                      ) : (
                         <button
                           type="button"
-                          onClick={() => setConfirmDeleteId(inst.id)}
-                          className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/[0.09] text-zinc-500 hover:border-[#EF4444]/40 hover:text-[#EF4444] transition-colors cursor-pointer"
-                          title="Delete"
-                          aria-label="Delete profile"
+                          onClick={() => onOpenFolder(inst.id)}
+                          className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/[0.09] text-zinc-400 hover:bg-white/[0.07] hover:text-zinc-100 transition-colors cursor-pointer"
+                          title="Folder"
+                          aria-label="Open folder"
                         >
-                          <Trash2 className="h-3.5 w-3.5" />
+                          <FolderOpen className="h-3.5 w-3.5" />
                         </button>
-                      )}
+                        <button
+                          type="button"
+                          onClick={() => onEdit(inst)}
+                          className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/[0.09] text-zinc-400 hover:bg-white/[0.07] hover:text-zinc-100 transition-colors cursor-pointer"
+                          title="Settings"
+                          aria-label="Edit profile"
+                        >
+                          <SlidersHorizontal className="h-3.5 w-3.5" />
+                        </button>
+                        {confirming ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setConfirmDeleteId(null);
+                              onDelete(inst);
+                            }}
+                            className="h-8 rounded-lg bg-[#EF4444] px-2.5 font-mono-code text-[10px] font-bold uppercase text-white hover:bg-red-600 cursor-pointer"
+                          >
+                            DEL
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(inst.id)}
+                            className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/[0.09] text-zinc-500 hover:border-[#EF4444]/40 hover:text-[#EF4444] transition-colors cursor-pointer"
+                            title="Delete"
+                            aria-label="Delete profile"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
                 );
@@ -408,16 +385,13 @@ export function InstancesView({
         {selectedInstance && (
           <div
             onDragOver={(e) => {
-              if (contentTab === 'mods' || isTauriRuntime()) return;
+              if (contentTab === 'mods') return;
               e.preventDefault();
               setDragging(true);
             }}
-            onDragLeave={() => {
-              if (isTauriRuntime()) return;
-              setDragging(false);
-            }}
+            onDragLeave={() => setDragging(false)}
             onDrop={(e) => {
-              if (contentTab === 'mods' || isTauriRuntime()) return;
+              if (contentTab === 'mods') return;
               e.preventDefault();
               setDragging(false);
               handleMockImportFiles(e.dataTransfer.files);

@@ -14,6 +14,7 @@ import {
   Grid2x2,
   Sparkles,
 } from 'lucide-react';
+import { LoserLogo } from './LoserLogo';
 import type { Account, LaunchState, NavTab, UiStyle } from '../types/launcher';
 
 interface SidebarProps {
@@ -128,10 +129,7 @@ export function Sidebar({
           className="flex h-9 w-9 items-center justify-center rounded-lg bg-white/[0.04] border border-white/[0.1] hover:border-[var(--ll-accent)]/60 transition-colors cursor-pointer"
           aria-label="Loser Launcher"
         >
-          <svg viewBox="0 0 24 24" className="h-5 w-5" aria-hidden="true">
-            <rect x="6" y="4" width="4.5" height="16" rx="1" fill="var(--ll-accent)" />
-            <rect x="6" y="15.5" width="12.5" height="4.5" rx="1" fill="var(--ll-accent-active)" />
-          </svg>
+          <LoserLogo className="h-5 w-5" />
         </button>
       </div>
 
@@ -146,18 +144,20 @@ export function Sidebar({
           return (
             <div key={item.id} className="group relative flex w-full items-center justify-center">
               <span
-                className={`absolute left-0 top-1/2 -translate-y-1/2 h-5 w-[2.5px] rounded-r-full transition-all duration-150 ${
-                  active ? 'bg-[var(--ll-accent)] opacity-100' : 'bg-transparent opacity-0'
+                className={`absolute left-0 top-1/2 -translate-y-1/2 h-5 w-[3px] rounded-r-full transition-all duration-150 ${
+                  active
+                    ? 'bg-[var(--ll-accent)] opacity-100 shadow-[0_0_10px_rgba(var(--ll-accent-rgb),0.7)]'
+                    : 'bg-transparent opacity-0'
                 }`}
               />
               <button
                 id={`nav-${item.id}`}
                 type="button"
                 onClick={() => onSelectTab(item.id)}
-                className={`relative flex h-9 w-9 items-center justify-center rounded-lg transition-colors cursor-pointer ${
+                className={`relative flex h-9 w-9 items-center justify-center rounded-lg border transition-colors cursor-pointer ${
                   active
-                    ? 'bg-white/[0.09] text-[var(--ll-accent)]'
-                    : 'text-zinc-500 hover:bg-white/[0.05] hover:text-zinc-100'
+                    ? 'border-[var(--ll-accent)]/30 bg-white/[0.1] text-[var(--ll-accent)] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]'
+                    : 'border-transparent text-zinc-500 hover:bg-white/[0.05] hover:text-zinc-100'
                 }`}
                 aria-label={item.label}
               >

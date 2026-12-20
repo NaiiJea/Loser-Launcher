@@ -7,8 +7,6 @@
     "loader": "ornithe",
     "recommended_ram_mb": 2048,
     "mods": [
-      { "slug": "osl", "required": true },
-      { "slug": "moehreag-legacy-lwjgl3", "required": true },
       { "slug": "argentum", "required": true },
       { "slug": "axolotlclient", "required": true }
     ]

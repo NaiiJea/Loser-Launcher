@@ -174,7 +174,7 @@ export interface LauncherSettings {
   uiStyle: UiStyle;
   discordRpcEnabled: boolean;
   discordAppId: string | null;
-  customJavaPath: string | null;
+  setupComplete: boolean;
 }
 
 export interface ServerStatus {

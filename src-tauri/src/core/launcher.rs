@@ -38,7 +38,7 @@ fn substitute_vars(template: &str, vars: &HashMap<&str, String>) -> String {
 }
 
 /// Redact sensitive secrets (e.g. Minecraft/Microsoft access tokens) and any
-/// echoed `--accessToken <val>` / `--accessToken=<val>` flags from log lines before storing or streaming them.
+/// echoed `--accessToken <val>` flags from log lines before storing or streaming them.
 pub fn redact_secrets(line: &str, secrets: &[String]) -> String {
     let mut out = line.to_string();
     for secret in secrets {
@@ -47,74 +47,24 @@ pub fn redact_secrets(line: &str, secrets: &[String]) -> String {
         }
     }
 
-    // Defensively scrub all "--accessToken <value>" and "--accessToken=<value>" occurrences.
-    let mut search_from = 0usize;
-    while let Some(rel_idx) = out[search_from..].find("--accessToken") {
-        let idx = search_from + rel_idx;
+    // Defensively scrub "--accessToken <value>" if ever printed by a mod or JVM crash dump.
+    if let Some(idx) = out.find("--accessToken") {
         let after_flag = idx + "--accessToken".len();
         let rest = &out[after_flag..];
-        let val_start = if rest.starts_with('=') {
-            after_flag + 1
-        } else {
-            let ws_len = rest.len() - rest.trim_start().len();
-            if ws_len == 0 {
-                search_from = after_flag;
-                continue;
+        let ws_len = rest.len() - rest.trim_start().len();
+        if ws_len > 0 {
+            let val_start = after_flag + ws_len;
+            let val_rest = &out[val_start..];
+            let val_len = val_rest
+                .find(|c: char| c.is_whitespace())
+                .unwrap_or(val_rest.len());
+            if val_len > 0 && &out[val_start..val_start + val_len] != "[REDACTED]" {
+                out.replace_range(val_start..val_start + val_len, "[REDACTED]");
             }
-            after_flag + ws_len
-        };
-        let val_rest = &out[val_start..];
-        let val_len = val_rest
-            .find(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '"' | '\'' | ')'))
-            .unwrap_or(val_rest.len());
-        if val_len > 0 && &out[val_start..val_start + val_len] != "[REDACTED]" {
-            out.replace_range(val_start..val_start + val_len, "[REDACTED]");
-            search_from = val_start + "[REDACTED]".len();
-        } else {
-            search_from = val_start + val_len;
         }
     }
 
     out
-}
-
-/// Split custom JVM arguments with support for single/double quotes (e.g. `-javaagent:"C:\My Dir\agent.jar"`).
-pub fn split_jvm_args(raw: &str) -> Vec<String> {
-    let mut args = Vec::new();
-    let mut current = String::new();
-    let mut quote: Option<char> = None;
-    let mut in_token = false;
-
-    for ch in raw.chars() {
-        match quote {
-            Some(q) if ch == q => {
-                quote = None;
-            }
-            Some(_) => {
-                current.push(ch);
-            }
-            None => match ch {
-                '"' | '\'' => {
-                    quote = Some(ch);
-                    in_token = true;
-                }
-                c if c.is_whitespace() => {
-                    if in_token {
-                        args.push(std::mem::take(&mut current));
-                        in_token = false;
-                    }
-                }
-                _ => {
-                    current.push(ch);
-                    in_token = true;
-                }
-            },
-        }
-    }
-    if in_token {
-        args.push(current);
-    }
-    args
 }
 
 /// Returns true for Minecraft 1.20+ (and 26.x+) which support `--quickPlayMultiplayer`.
@@ -128,60 +78,20 @@ pub fn is_quick_play_version(mc_version: &str) -> bool {
     major == 1 && minor >= 20
 }
 
-/// Parse `host[:port]` (including bracketed IPv6 like `[::1]:25565`) into `(host, port)`,
-/// defaulting port to `25565`. Returns `None` for empty, malformed, or unsafe inputs.
+/// Parse `host[:port]` into `(host, port)`, defaulting port to `25565`.
 pub fn parse_server_host_port(addr: &str) -> Option<(String, u16)> {
     let trimmed = addr.trim();
-    if trimmed.is_empty()
-        || trimmed.starts_with('-')
-        || trimmed.contains("://")
-        || trimmed
-            .chars()
-            .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '/' | '\\' | '"' | '\''))
-    {
+    if trimmed.is_empty() {
         return None;
     }
-
-    let (host, port) = if trimmed.starts_with('[') {
-        let close = trimmed.find(']')?;
-        let host_part = &trimmed[..=close];
-        let inner = &trimmed[1..close];
-        if inner.is_empty() {
-            return None;
-        }
-        let remainder = &trimmed[close + 1..];
-        if remainder.is_empty() {
-            (host_part, 25565)
-        } else {
-            let port_str = remainder.strip_prefix(':')?;
-            let p = port_str.parse::<u16>().ok()?;
-            if p == 0 {
-                return None;
+    if let Some((host, port_str)) = trimmed.rsplit_once(':') {
+        if !host.is_empty() && !host.contains(':') {
+            if let Ok(port) = port_str.parse::<u16>() {
+                return Some((host.to_string(), port));
             }
-            (host_part, p)
         }
-    } else if let Some((host_part, port_str)) = trimmed.rsplit_once(':') {
-        if host_part.is_empty() || host_part.contains(':') {
-            return None;
-        }
-        let p = port_str.parse::<u16>().ok()?;
-        if p == 0 {
-            return None;
-        }
-        (host_part, p)
-    } else {
-        (trimmed, 25565)
-    };
-
-    if host.is_empty()
-        || !host
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '[' | ']' | ':'))
-    {
-        return None;
     }
-
-    Some((host.to_string(), port))
+    Some((trimmed.to_string(), 25565))
 }
 
 /// Pure testable function that builds the full JVM + Minecraft command-line argument vector
@@ -236,9 +146,11 @@ pub fn build_command_args(
     args.push(format!("-Xms{}M", instance.ram_min_mb));
     args.push(format!("-Xmx{}M", instance.ram_max_mb));
 
-    // 2. User custom JVM args (quote-aware for paths with spaces)
+    // 2. User custom JVM args
     if !instance.jvm_args.trim().is_empty() {
-        args.extend(split_jvm_args(&instance.jvm_args));
+        for token in instance.jvm_args.split_whitespace() {
+            args.push(token.to_string());
+        }
     }
 
     // 3. Modern JVM args or legacy natives + classpath
@@ -286,12 +198,12 @@ pub fn build_command_args(
         }
     }
 
-    // 6. Optional 1-click Server Quick-Join (strictly validated)
-    if let Some((host, port)) = quick_join_server.and_then(parse_server_host_port) {
+    // 6. Optional 1-click Server Quick-Join
+    if let Some(raw_server) = quick_join_server.map(|s| s.trim()).filter(|s| !s.is_empty()) {
         if is_quick_play_version(&bundle.version_id) {
             args.push("--quickPlayMultiplayer".to_string());
-            args.push(format!("{host}:{port}"));
-        } else {
+            args.push(raw_server.to_string());
+        } else if let Some((host, port)) = parse_server_host_port(raw_server) {
             args.push("--server".to_string());
             args.push(host);
             args.push("--port".to_string());
@@ -329,7 +241,6 @@ pub struct ProcessManager {
     state: Arc<Mutex<LaunchState>>,
     console_history: Arc<Mutex<Vec<ConsoleLogEvent>>>,
     child: Arc<Mutex<Option<Child>>>,
-    launching: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Default for ProcessManager {
@@ -344,35 +255,7 @@ impl ProcessManager {
             state: Arc::new(Mutex::new(LaunchState::default())),
             console_history: Arc::new(Mutex::new(Vec::new())),
             child: Arc::new(Mutex::new(None)),
-            launching: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }
-    }
-
-    /// Atomically reserve a launch slot so rapid double-clicks during download cannot race.
-    pub async fn try_begin_launch(&self) -> LauncherResult<()> {
-        if self.child.lock().await.is_some() {
-            return Err(LauncherError::Process(
-                "A Minecraft process is already running".into(),
-            ));
-        }
-        if self
-            .launching
-            .compare_exchange(
-                false,
-                true,
-                std::sync::atomic::Ordering::SeqCst,
-                std::sync::atomic::Ordering::SeqCst,
-            )
-            .is_err()
-        {
-            return Err(LauncherError::Process("A launch is already in progress".into()));
-        }
-        Ok(())
-    }
-
-    pub fn finish_launch_setup(&self) {
-        self.launching
-            .store(false, std::sync::atomic::Ordering::SeqCst);
     }
 
     pub async fn get_state(&self) -> LaunchState {
@@ -404,7 +287,6 @@ impl ProcessManager {
         console_sink(event);
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub async fn spawn_game(
         &self,
         java_path: &str,
@@ -771,7 +653,7 @@ mod tests {
         assert!(built.args.contains(&session.access_token));
         assert!(built.args.contains(&session.xuid));
         assert!(built.args.contains(&"--quickPlayMultiplayer".to_string()));
-        assert!(built.args.contains(&"mc.hypixel.net:25565".to_string()));
+        assert!(built.args.contains(&"mc.hypixel.net".to_string()));
         assert!(!built.args.iter().any(|a| a.contains("${")));
     }
 
@@ -785,61 +667,15 @@ mod tests {
     }
 
     #[test]
-    fn rejects_invalid_quick_join_inputs_and_parses_ipv6() {
-        assert_eq!(parse_server_host_port(""), None);
-        assert_eq!(parse_server_host_port("   "), None);
-        assert_eq!(parse_server_host_port("--evil"), None);
-        assert_eq!(parse_server_host_port("host:notaport"), None);
-        assert_eq!(parse_server_host_port(":25565"), None);
-        assert_eq!(parse_server_host_port("host:0"), None);
-        assert_eq!(parse_server_host_port("bad host"), None);
-        assert_eq!(parse_server_host_port("https://mc.hypixel.net"), None);
-        assert_eq!(
-            parse_server_host_port("play.example.com:25570"),
-            Some(("play.example.com".into(), 25570))
-        );
-        assert_eq!(
-            parse_server_host_port("[::1]:25566"),
-            Some(("[::1]".into(), 25566))
-        );
-        assert_eq!(
-            parse_server_host_port("[::1]"),
-            Some(("[::1]".into(), 25565))
-        );
-    }
-
-    #[test]
-    fn splits_quoted_jvm_args_with_spaces() {
-        let parsed = split_jvm_args(r#"-XX:+UseG1GC -javaagent:"C:\Users\First Last\agent.jar" '-Dfoo=bar baz'"#);
-        assert_eq!(
-            parsed,
-            vec![
-                "-XX:+UseG1GC",
-                r"-javaagent:C:\Users\First Last\agent.jar",
-                "-Dfoo=bar baz",
-            ]
-        );
-    }
-
-    #[test]
     fn redacts_tokens_and_access_token_flags() {
         let secret = "eyJhbGciOiJSUzI1NiJ9.REAL_SECRET_JWT_PAYLOAD.sig".to_string();
         let line = format!("Debug dump: token={secret} ok");
-        assert_eq!(
-            redact_secrets(&line, std::slice::from_ref(&secret)),
-            "Debug dump: token=[REDACTED] ok"
-        );
+        assert_eq!(redact_secrets(&line, &[secret.clone()]), "Debug dump: token=[REDACTED] ok");
 
         let flag_line = "Args: --username Steve --accessToken super_secret_value --userType msa";
         assert_eq!(
             redact_secrets(flag_line, &[]),
             "Args: --username Steve --accessToken [REDACTED] --userType msa"
-        );
-
-        let eq_multi = "first --accessToken=secret_one, second --accessToken secret_two)";
-        assert_eq!(
-            redact_secrets(eq_multi, &[]),
-            "first --accessToken=[REDACTED], second --accessToken [REDACTED])"
         );
 
         let clean = "[Render thread/INFO]: Setting user: Steve";

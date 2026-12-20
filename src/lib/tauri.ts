@@ -1,6 +1,5 @@
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
-import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import type {
   Account,
@@ -103,15 +102,15 @@ const DEFAULT_SETTINGS: LauncherSettings = {
   defaultJvmArgs: DEFAULT_JVM_ARGS,
   serverStatusIp: 'mc.hypixel.net',
   maxConcurrentDownloads: 12,
-  colorTheme: 'ice',
+  colorTheme: 'mono',
   backgroundPreset: 'void',
   customBackgroundPath: null,
   backgroundBlur: 0,
   backgroundDim: 45,
   uiStyle: 'modern',
   discordRpcEnabled: true,
-  discordAppId: null,
-  customJavaPath: null,
+  discordAppId: '1584299417115295836',
+  setupComplete: false,
 };
 
 function createSeedInstances(): Instance[] {
@@ -399,8 +398,6 @@ const MOCK_SIGNATURE_PACKS: SignaturePack[] = [
     loader: 'ornithe',
     recommendedRamMb: 2048,
     mods: [
-      { slug: 'osl', required: true },
-      { slug: 'moehreag-legacy-lwjgl3', required: true },
       { slug: 'argentum', required: true },
       { slug: 'axolotlclient', required: true },
     ],
@@ -833,14 +830,6 @@ export const api = {
       expiresIn: 900,
       message: 'To sign in, open https://www.microsoft.com/link and enter the code L0SR-7K9M.',
     };
-  },
-
-  async cancelMsLogin(): Promise<void> {
-    if (isTauriRuntime()) return invoke<void>('cancel_ms_login');
-    if (mockMsLoginTimer !== null) {
-      window.clearTimeout(mockMsLoginTimer);
-      mockMsLoginTimer = null;
-    }
   },
 
   async refreshActiveAccount(): Promise<Account> {
@@ -1500,23 +1489,6 @@ export const api = {
       // Ignore quota errors
     }
   },
-
-  async onFileDrop(
-    cb: (paths: string[], state: 'over' | 'drop' | 'cancel') => void
-  ): Promise<UnlistenFn> {
-    if (isTauriRuntime()) {
-      return getCurrentWebview().onDragDropEvent((ev) => {
-        if (ev.payload.type === 'enter' || ev.payload.type === 'over') {
-          cb([], 'over');
-        } else if (ev.payload.type === 'drop') {
-          cb(ev.payload.paths, 'drop');
-        } else {
-          cb([], 'cancel');
-        }
-      });
-    }
-    return () => {};
-  },
 };
 
 export function formatPlaytime(secs?: number): string {
@@ -1547,8 +1519,7 @@ export function resolveBackgroundSrc(path: string | null): string | null {
     path.startsWith('data:') ||
     path.startsWith('http://') ||
     path.startsWith('https://') ||
-    path.startsWith('asset:') ||
-    path === '/backdrop.jpg'
+    path.startsWith('/')
   ) {
     return path;
   }

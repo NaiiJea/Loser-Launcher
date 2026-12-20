@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, AlertCircle, X } from 'lucide-react';
 import { Sidebar } from './components/Sidebar';
 import { TitleBar } from './components/TitleBar';
@@ -13,6 +13,7 @@ import { SkinsView } from './views/SkinsView';
 import { MediaView } from './views/MediaView';
 import { ConsoleView } from './views/ConsoleView';
 import { SettingsView } from './views/SettingsView';
+import { SetupScreen } from './components/SetupScreen';
 import { api, applyThemeAttributes } from './lib/tauri';
 import { checkForUpdate, installUpdate, restartApp } from './lib/updater';
 import type { UpdateInfo } from './lib/updater';
@@ -38,15 +39,15 @@ const FALLBACK_SETTINGS: LauncherSettings = {
     '-XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=200 -XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC',
   serverStatusIp: 'mc.hypixel.net',
   maxConcurrentDownloads: 12,
-  colorTheme: 'ice',
+  colorTheme: 'mono',
   backgroundPreset: 'void',
   customBackgroundPath: null,
   backgroundBlur: 0,
   backgroundDim: 45,
   uiStyle: 'modern',
   discordRpcEnabled: true,
-  discordAppId: null,
-  customJavaPath: null,
+  discordAppId: '1584299417115295836',
+  setupComplete: false,
 };
 
 interface ToastItem {
@@ -61,6 +62,7 @@ export function App() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [settings, setSettings] = useState<LauncherSettings>(FALLBACK_SETTINGS);
+  const [settingsReady, setSettingsReady] = useState(false);
   const [launchState, setLaunchState] = useState<LaunchState>({
     state: 'Idle',
     instanceId: null,
@@ -74,10 +76,6 @@ export function App() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingInstance, setEditingInstance] = useState<Instance | null>(null);
   const [msModalOpen, setMsModalOpen] = useState(false);
-  const msModalOpenRef = useRef(msModalOpen);
-  useEffect(() => {
-    msModalOpenRef.current = msModalOpen;
-  }, [msModalOpen]);
   const [msError, setMsError] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [bedrockStatus, setBedrockStatus] = useState<BedrockStatus>({
@@ -95,17 +93,13 @@ export function App() {
     setAvailableUpdate(result);
     return result;
   }, []);
-
   const installAvailableUpdate = useCallback(async () => {
     setUpdating(true);
     try {
-      const installed = await installUpdate(({ downloaded, total }) => {
+      setUpdateInstalled(await installUpdate(({ downloaded, total }) => {
         setUpdateProgress(total ? Math.min(100, Math.round(downloaded / total * 100)) : 0);
-      });
-      setUpdateInstalled(installed);
-    } catch {
-      setUpdating(false);
-    }
+      }));
+    } catch { setUpdating(false); }
   }, []);
 
   const notify = useCallback((message: string, type: 'info' | 'error' = 'info') => {
@@ -133,13 +127,12 @@ export function App() {
   useEffect(() => {
     applyThemeAttributes(settings.colorTheme, settings.uiStyle);
   }, [settings.colorTheme, settings.uiStyle]);
-
   useEffect(() => { checkUpdate().catch(() => {}); }, [checkUpdate]);
 
   useEffect(() => {
     refreshInstances().catch(() => {});
     refreshAccounts().catch(() => {});
-    api.getSettings().then(setSettings).catch(() => {});
+    api.getSettings().then(setSettings).catch(() => {}).finally(() => setSettingsReady(true));
     api.getLaunchState().then(setLaunchState).catch(() => {});
     api.getConsoleHistory().then(setLogs).catch(() => {});
     api.getBedrockStatus().then(setBedrockStatus).catch(() => {});
@@ -147,79 +140,61 @@ export function App() {
     let active = true;
     const unsubs: Array<() => void> = [];
 
-    api
-      .onDownloadProgress((ev) => {
-        if (!active) return;
-        setDownloadProgress(ev.done ? null : ev);
-      })
-      .then((u) => (active ? unsubs.push(u) : u()))
-      .catch(() => {});
+    api.onDownloadProgress((ev) => {
+      if (!active) return;
+      setDownloadProgress(ev.done ? null : ev);
+    }).then((u) => (active ? unsubs.push(u) : u()));
 
-    api
-      .onConsoleLog((ev) => {
-        if (!active) return;
-        setLogs((prev) => {
-          const next = [...prev, ev];
-          return next.length > 2000 ? next.slice(next.length - 2000) : next;
-        });
-      })
-      .then((u) => (active ? unsubs.push(u) : u()))
-      .catch(() => {});
+    api.onConsoleLog((ev) => {
+      if (!active) return;
+      setLogs((prev) => {
+        const next = [...prev, ev];
+        return next.length > 2000 ? next.slice(next.length - 2000) : next;
+      });
+    }).then((u) => (active ? unsubs.push(u) : u()));
 
-    api
-      .onLaunchState((ev) => {
-        if (!active) return;
-        setLaunchState(ev);
-        if (ev.state === 'Running' || ev.state === 'Idle') {
-          refreshInstances().catch(() => {});
+    api.onLaunchState((ev) => {
+      if (!active) return;
+      setLaunchState(ev);
+      if (ev.state === 'Running' || ev.state === 'Idle') {
+        refreshInstances().catch(() => {});
+      }
+      if (ev.state === 'Crashed') {
+        notify(ev.message || 'CRASHED', 'error');
+      }
+    }).then((u) => (active ? unsubs.push(u) : u()));
+
+    api.onMsAuthComplete((account) => {
+      if (!active) return;
+      setMsError(null);
+      setMsModalOpen(false);
+      refreshAccounts().catch(() => {});
+      notify(`${account.username} • ONLINE`);
+    }).then((u) => (active ? unsubs.push(u) : u()));
+
+    api.onMsAuthError((err) => {
+      if (!active) return;
+      setMsError(err.message);
+      notify(err.message, 'error');
+    }).then((u) => (active ? unsubs.push(u) : u()));
+
+    api.onSignatureProgress((ev) => {
+      if (!active) return;
+      setPackProgress((prev) => {
+        if (ev.done) {
+          const next = { ...prev };
+          delete next[ev.packId];
+          return next;
         }
-        if (ev.state === 'Crashed') {
-          notify(ev.message || 'CRASHED', 'error');
-        }
-      })
-      .then((u) => (active ? unsubs.push(u) : u()))
-      .catch(() => {});
-
-    api
-      .onMsAuthComplete((account) => {
-        if (!active) return;
-        setMsError(null);
-        setMsModalOpen(false);
-        refreshAccounts().catch(() => {});
-        notify(`${account.username} • ONLINE`);
-      })
-      .then((u) => (active ? unsubs.push(u) : u()))
-      .catch(() => {});
-
-    api
-      .onMsAuthError((err) => {
-        if (!active || !msModalOpenRef.current) return;
-        setMsError(err.message);
-        notify(err.message, 'error');
-      })
-      .then((u) => (active ? unsubs.push(u) : u()))
-      .catch(() => {});
-
-    api
-      .onSignatureProgress((ev) => {
-        if (!active) return;
-        setPackProgress((prev) => {
-          if (ev.done) {
-            const next = { ...prev };
-            delete next[ev.packId];
-            return next;
-          }
-          return { ...prev, [ev.packId]: ev };
-        });
-      })
-      .then((u) => (active ? unsubs.push(u) : u()))
-      .catch(() => {});
+        return { ...prev, [ev.packId]: ev };
+      });
+    }).then((u) => (active ? unsubs.push(u) : u()));
 
     return () => {
       active = false;
       unsubs.forEach((fn) => fn());
     };
-  }, [refreshInstances, refreshAccounts, notify, checkUpdate]);
+  }, [refreshInstances, refreshAccounts, notify]);
 
   const selectedInstance = useMemo(
     () => instances.find((i) => i.id === selectedId) ?? instances[0] ?? null,
@@ -343,6 +318,10 @@ export function App() {
     setSettings(await api.saveSettings(next));
   };
 
+  const handleSetupComplete = async (next: LauncherSettings) => {
+    await handleSaveSettings(next);
+  };
+
   const handleChangeServerIp = async (ip: string) => {
     patchSettings({ serverStatusIp: ip });
   };
@@ -361,6 +340,10 @@ export function App() {
         uiStyle={settings.uiStyle}
         isOverlayTab={activeTab !== 'home'}
       />
+
+      {settingsReady && !settings.setupComplete && (
+        <SetupScreen settings={settings} onComplete={handleSetupComplete} />
+      )}
 
       {/* Slim 64px Icon Rail */}
       <Sidebar
@@ -383,13 +366,32 @@ export function App() {
 
       {/* Main Column */}
       <div className="relative z-10 flex min-w-0 flex-1 flex-col overflow-hidden">
-        <TitleBar update={availableUpdate} updating={updating} progress={updateProgress} installed={updateInstalled} onInstall={installAvailableUpdate} onRestart={() => restartApp()} />
+        <TitleBar
+          update={availableUpdate}
+          updating={updating}
+          progress={updateProgress}
+          installed={updateInstalled}
+          onInstall={installAvailableUpdate}
+          onRestart={() => restartApp()}
+          instancesCount={instances.length}
+          accounts={accounts}
+          activeAccount={activeAccount}
+          launchState={launchState}
+          downloadProgress={downloadProgress}
+          onSelectTab={setActiveTab}
+          onSwitchAccount={handleSwitchAccount}
+          onOpenMsLogin={() => {
+            setMsError(null);
+            setMsModalOpen(true);
+          }}
+        />
 
         <main className="min-h-0 flex-1 overflow-hidden">
           {activeTab === 'home' && (
             <HomeView
               instances={instances}
               selectedInstance={selectedInstance}
+              activeAccount={activeAccount}
               onSelectInstance={setSelectedId}
               onNewInstance={() => {
                 setEditingInstance(null);
@@ -397,6 +399,7 @@ export function App() {
               }}
               onLaunch={handleLaunch}
               onKill={handleKill}
+              onOpenFolder={handleOpenFolder}
               launchState={launchState}
               downloadProgress={downloadProgress}
               serverIp={settings.serverStatusIp}

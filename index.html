@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" class="dark" data-color-theme="ice" data-ui-style="modern">
+<html lang="en" class="dark" data-color-theme="mono" data-ui-style="modern">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -9,14 +9,14 @@
         try {
           var raw = localStorage.getItem('loser_launcher_theme_boot_v1');
           var parsed = raw ? JSON.parse(raw) : null;
-          var themes = ['ice', 'emerald', 'crimson', 'amber', 'mono'];
+          var themes = ['mono', 'ice', 'emerald', 'crimson', 'amber'];
           var styles = ['modern', 'pixel'];
-          var theme = parsed && themes.indexOf(parsed.colorTheme) !== -1 ? parsed.colorTheme : 'ice';
+          var theme = parsed && themes.indexOf(parsed.colorTheme) !== -1 ? parsed.colorTheme : 'mono';
           var style = parsed && styles.indexOf(parsed.uiStyle) !== -1 ? parsed.uiStyle : 'modern';
           document.documentElement.dataset.colorTheme = theme;
           document.documentElement.dataset.uiStyle = style;
         } catch (e) {
-          document.documentElement.dataset.colorTheme = 'ice';
+          document.documentElement.dataset.colorTheme = 'mono';
           document.documentElement.dataset.uiStyle = 'modern';
         }
       })();
@@ -24,7 +24,7 @@
     <link
       rel="icon"
       type="image/svg+xml"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230C0C0F'/%3E%3Crect x='8' y='6' width='5.5' height='20' rx='1.5' fill='%2338BDF8'/%3E%3Crect x='8' y='20.5' width='16' height='5.5' rx='1.5' fill='%230EA5E9'/%3E%3C/svg%3E"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2309090B'/%3E%3Cpolygon points='7,5 13,5 14.5,6.5 14.5,21.5 7,21.5' fill='%23F4F4F5'/%3E%3Cpolygon points='7,20 24.5,20 26,21.5 26,27 8.5,27 7,25.5' fill='%23D4D4D8'/%3E%3Crect x='18.5' y='8' width='6.5' height='6.5' rx='1' fill='%23A1A1AA'/%3E%3C/svg%3E"
     />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />

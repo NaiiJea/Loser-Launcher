@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { ChevronDown, ChevronUp, Play, Download, Loader2 } from 'lucide-react';
 import { api } from '../lib/tauri';
+import { PackIcon } from '../components/PackIcon';
+import { getVersionThumbnail } from '../lib/versionThumbnails';
 import type {
   Instance,
   SignaturePack,
@@ -57,7 +59,7 @@ export function PacksView({
 
   return (
     <div className="flex h-full w-full items-center justify-center p-5 lg:p-7">
-      <div className="glass-panel flex h-full w-full max-w-[1040px] flex-col rounded-2xl overflow-hidden">
+      <div className="glass-panel flex h-full w-full max-w-[1060px] flex-col rounded-2xl overflow-hidden">
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] px-5 py-4">
           <div className="flex items-center gap-3">
@@ -83,7 +85,7 @@ export function PacksView({
             <span
               className={`relative h-5 w-9 rounded-full border transition-colors ${
                 includeOptional
-                  ? 'border-accent accent-tint-soft'
+                  ? 'border-[var(--ll-accent)]/60 bg-[var(--ll-accent)]/25'
                   : 'border-white/[0.12] bg-black/50'
               }`}
             >
@@ -108,40 +110,62 @@ export function PacksView({
               const pct = progress && !progress.done ? progress.percent : 0;
               const isExpanded = Boolean(expanded[pack.id]);
               const activeModCount = pack.mods.filter((m) => m.required || includeOptional).length;
+              const thumb = getVersionThumbnail(pack.mcVersion);
 
               return (
                 <div
                   key={pack.id}
                   id={`pack-card-${pack.id}`}
-                  className={`flex flex-col rounded-xl border p-4 transition-colors ${
+                  className={`flex flex-col rounded-xl border overflow-hidden transition-colors ${
                     installedInst
                       ? 'border-[#10B981]/35 bg-white/[0.04]'
-                      : 'll-card hover:border-white/[0.16]'
+                      : 'll-card hover:border-white/[0.18]'
                   }`}
                 >
-                  {/* Top Row: Name + Tag Pill */}
-                  <div className="flex items-start justify-between gap-2">
-                    <h2 className="min-w-0 break-words font-display text-[17px] font-bold tracking-tight text-white">
-                      {pack.name}
-                    </h2>
-                    <span className="shrink-0 rounded-md border border-white/[0.1] bg-white/[0.06] px-2 py-0.5 font-mono-code text-[9.5px] font-semibold uppercase tracking-[0.12em] text-zinc-200">
+                  {/* Lunar/OneClient-style Version Thumbnail Banner + Pack Icon */}
+                  <div className="relative h-24 w-full overflow-hidden border-b border-white/[0.07] bg-black">
+                    <img
+                      src={thumb.src}
+                      alt={pack.mcVersion}
+                      className="h-full w-full object-cover object-center opacity-90"
+                    />
+                    <div
+                      className="absolute inset-0"
+                      style={{
+                        background:
+                          'linear-gradient(180deg, rgba(6,6,8,0.08) 0%, rgba(6,6,8,0.52) 66%, rgba(6,6,8,0.92) 100%)',
+                      }}
+                    />
+
+                    {/* Top-right Tag Pill */}
+                    <span className="absolute right-3 top-3 rounded-md border border-white/[0.14] bg-black/70 px-2 py-0.5 font-mono-code text-[9.5px] font-semibold uppercase tracking-[0.12em] text-zinc-100 backdrop-blur-sm">
                       {pack.tag}
                     </span>
+
+                    {/* Bottom-left Framed Pack Icon Crest */}
+                    <div className="absolute bottom-2.5 left-3 flex items-center gap-3">
+                      <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-white/[0.15] bg-[#0B0B0E]/90 shadow-lg backdrop-blur-sm">
+                        <PackIcon packId={pack.id} size={32} />
+                      </div>
+                      <div className="min-w-0">
+                        <h2 className="truncate font-display text-[16.5px] font-bold tracking-tight text-white drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)]">
+                          {pack.name}
+                        </h2>
+                        <div className="font-mono-code text-[10.5px] uppercase tracking-[0.1em] text-zinc-300">
+                          <span className="text-white">{pack.mcVersion}</span>
+                          <span className="mx-1.5 text-zinc-500">•</span>
+                          <span className="text-[var(--ll-accent)]">{pack.loader}</span>
+                          <span className="mx-1.5 text-zinc-500">•</span>
+                          <span>{formatGb(pack.recommendedRamMb)}</span>
+                        </div>
+                      </div>
+                    </div>
                   </div>
 
-                  {/* Monospace Metadata */}
-                  <div className="mt-2 font-mono-code text-[11px] uppercase tracking-[0.1em] text-zinc-400">
-                    <span className="text-zinc-200">{pack.mcVersion}</span>
-                    <span className="mx-1.5 text-zinc-600">•</span>
-                    <span className={pack.loader === 'ornithe' ? 'text-[#F59E0B]' : 'text-[var(--ll-accent)]'}>
-                      {pack.loader}
-                    </span>
-                    <span className="mx-1.5 text-zinc-600">•</span>
-                    <span>{formatGb(pack.recommendedRamMb)}</span>
-                  </div>
-
-                  {/* Expandable Mod List */}
-                  <div className="mt-3.5">
+                  {/* Card Body */}
+                  <div className="flex flex-col p-4 pt-3">
+                    {/* Expandable Mod List */}
+                    <div>
                     <button
                       type="button"
                       onClick={() =>
@@ -221,6 +245,7 @@ export function PacksView({
                         INSTALL
                       </button>
                     )}
+                  </div>
                   </div>
                 </div>
               );
