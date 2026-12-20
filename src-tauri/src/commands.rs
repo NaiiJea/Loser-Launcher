@@ -137,16 +137,24 @@ pub fn open_instance_folder(state: State<'_, AppState>, instance_id: String) -> 
 #[tauri::command]
 pub fn open_external_url(url: String) -> LauncherResult<()> {
     let trimmed = url.trim();
-    if !trimmed.starts_with("https://") {
+    if !trimmed.starts_with("https://")
+        || trimmed
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || c == '"' || c == '\'')
+    {
         return Err(LauncherError::InvalidInput(
-            "Only https:// URLs may be opened in the browser.".into(),
+            "Only valid https:// URLs may be opened in the browser.".into(),
         ));
     }
 
     #[cfg(target_os = "windows")]
     {
-        std::process::Command::new("cmd")
-            .args(["/C", "start", "", trimmed])
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        std::process::Command::new("rundll32.exe")
+            .arg("url.dll,FileProtocolHandler")
+            .arg(trimmed)
+            .creation_flags(CREATE_NO_WINDOW)
             .spawn()?;
     }
     #[cfg(target_os = "macos")]
@@ -183,8 +191,22 @@ pub async fn launch_instance(
     instance_id: String,
     quick_join_server: Option<String>,
 ) -> LauncherResult<()> {
-    let inst = state.instances.get(&instance_id)?;
-    let settings = load_settings(&state.paths)?;
+    state.process.try_begin_launch().await?;
+
+    let inst = match state.instances.get(&instance_id) {
+        Ok(i) => i,
+        Err(err) => {
+            state.process.finish_launch_setup();
+            return Err(err);
+        }
+    };
+    let settings = match load_settings(&state.paths) {
+        Ok(s) => s,
+        Err(err) => {
+            state.process.finish_launch_setup();
+            return Err(err);
+        }
+    };
 
     let p_sink = progress_sink(app.clone());
     let c_sink = console_sink(app.clone());
@@ -236,13 +258,28 @@ pub async fn launch_instance(
         )
         .await?;
 
-        let java = ensure_java_for_version(
-            &state.http,
-            &state.paths,
-            bundle.java_major_version,
-            &p_sink,
-        )
-        .await?;
+        let java_bin_path = if let Some(custom) = settings
+            .custom_java_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            if !Path::new(custom).is_file() {
+                return Err(LauncherError::Java(format!(
+                    "Configured manual Java binary not found: '{custom}'"
+                )));
+            }
+            custom.to_string()
+        } else {
+            ensure_java_for_version(
+                &state.http,
+                &state.paths,
+                bundle.java_major_version,
+                &p_sink,
+            )
+            .await?
+            .path
+        };
 
         state.instances.touch_last_played(&inst.id)?;
         state.playtime.start(&inst.id);
@@ -252,17 +289,16 @@ pub async fn launch_instance(
 
         let playtime_ref = state.playtime.clone();
         let rpc_ref = state.rpc.clone();
-        let paths_ref = state.paths.clone();
+        let instances_ref = state.instances.clone();
         let on_exit = Arc::new(move || {
-            let mgr = InstanceManager::new(paths_ref.clone());
-            playtime_ref.finish(&mgr);
+            playtime_ref.finish(&instances_ref);
             rpc_ref.set_idle();
         });
 
         state
             .process
             .spawn_game(
-                &java.path,
+                &java_bin_path,
                 &inst,
                 &bundle,
                 &session,
@@ -276,6 +312,8 @@ pub async fn launch_instance(
         Ok(())
     }
     .await;
+
+    state.process.finish_launch_setup();
 
     if let Err(err) = result {
         state.playtime.finish(&state.instances);
@@ -353,6 +391,7 @@ pub async fn download_java_runtime(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn search_modrinth_mods(
     state: State<'_, AppState>,
     query: String,
@@ -449,7 +488,15 @@ pub async fn import_content_pack(
             })
             .await
             .map_err(|e| LauncherError::Process(format!("File dialog failed: {e}")))?;
-            res.map(|fp| fp.to_string())
+            match res {
+                Some(fp) => {
+                    let path = fp.into_path().map_err(|e| {
+                        LauncherError::InvalidInput(format!("Invalid selected file path: {e}"))
+                    })?;
+                    Some(path.to_string_lossy().to_string())
+                }
+                None => None,
+            }
         }
     };
     let Some(path_str) = picked else {
@@ -512,7 +559,15 @@ pub async fn pick_background_image(app: AppHandle) -> LauncherResult<Option<Stri
     .await
     .map_err(|e| LauncherError::Process(format!("File dialog failed: {e}")))?;
 
-    Ok(picked.map(|fp| fp.to_string()))
+    match picked {
+        Some(fp) => {
+            let path = fp.into_path().map_err(|e| {
+                LauncherError::InvalidInput(format!("Invalid selected file path: {e}"))
+            })?;
+            Ok(Some(path.to_string_lossy().to_string()))
+        }
+        None => Ok(None),
+    }
 }
 
 #[tauri::command]

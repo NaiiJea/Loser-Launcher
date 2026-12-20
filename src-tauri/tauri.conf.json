@@ -12,6 +12,7 @@
   "app": {
     "windows": [
       {
+        "label": "main",
         "title": "Loser Launcher",
         "width": 1200,
         "height": 720,
@@ -25,7 +26,10 @@
       "csp": null,
       "assetProtocol": {
         "enable": true,
-        "scope": ["**"]
+        "scope": {
+          "allow": ["**"],
+          "requireLiteralLeadingDot": false
+        }
       }
     }
   },

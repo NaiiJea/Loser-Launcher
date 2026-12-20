@@ -9,6 +9,23 @@ pub struct BedrockStatus {
     pub com_mojang_path: Option<String>,
 }
 
+fn validate_bedrock_host(ip: &str) -> LauncherResult<&str> {
+    let clean = ip.trim();
+    if clean.is_empty() {
+        return Err(LauncherError::InvalidInput("Server IP required".into()));
+    }
+    if clean.chars().any(|c| {
+        c.is_whitespace()
+            || c.is_control()
+            || matches!(c, '|' | '"' | '\'' | '&' | '<' | '>' | '/' | '\\' | '?' | '#')
+    }) {
+        return Err(LauncherError::InvalidInput(
+            "Server IP contains invalid characters".into(),
+        ));
+    }
+    Ok(clean)
+}
+
 pub fn build_bedrock_server_uri(name: &str, ip: &str, port: u16) -> String {
     let clean_name = name.trim().replace('|', " ");
     let clean_ip = ip.trim();
@@ -19,6 +36,18 @@ pub fn build_bedrock_server_uri(name: &str, ip: &str, port: u16) -> String {
         clean_ip,
         p
     )
+}
+
+#[cfg(target_os = "windows")]
+fn open_windows_protocol_uri(uri: &str) -> LauncherResult<()> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    std::process::Command::new("rundll32.exe")
+        .arg("url.dll,FileProtocolHandler")
+        .arg(uri)
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()?;
+    Ok(())
 }
 
 #[cfg(target_os = "windows")]
@@ -63,10 +92,7 @@ pub fn get_bedrock_status() -> BedrockStatus {
 pub fn launch_bedrock() -> LauncherResult<()> {
     #[cfg(target_os = "windows")]
     {
-        std::process::Command::new("cmd")
-            .args(["/C", "start", "", "minecraft://"])
-            .spawn()?;
-        return Ok(());
+        return open_windows_protocol_uri("minecraft://");
     }
     #[cfg(not(target_os = "windows"))]
     {
@@ -78,16 +104,11 @@ pub fn launch_bedrock() -> LauncherResult<()> {
 
 #[tauri::command]
 pub fn launch_bedrock_server(name: String, ip: String, port: u16) -> LauncherResult<()> {
-    let uri = build_bedrock_server_uri(&name, &ip, port);
-    if ip.trim().is_empty() {
-        return Err(LauncherError::InvalidInput("Server IP required".into()));
-    }
+    let clean_ip = validate_bedrock_host(&ip)?;
+    let uri = build_bedrock_server_uri(&name, clean_ip, port);
     #[cfg(target_os = "windows")]
     {
-        std::process::Command::new("cmd")
-            .args(["/C", "start", "", &uri])
-            .spawn()?;
-        return Ok(());
+        return open_windows_protocol_uri(&uri);
     }
     #[cfg(not(target_os = "windows"))]
     {
@@ -106,7 +127,11 @@ pub fn open_bedrock_folder() -> LauncherResult<()> {
     };
     #[cfg(target_os = "windows")]
     {
-        std::process::Command::new("explorer").arg(path_str).spawn()?;
+        let dir = std::path::Path::new(&path_str);
+        if !dir.exists() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::process::Command::new("explorer").arg(dir).spawn()?;
         return Ok(());
     }
     #[cfg(not(target_os = "windows"))]
@@ -132,5 +157,14 @@ mod tests {
             default_port,
             "minecraft://?addExternalServer=Test%20Name|127.0.0.1:19132"
         );
+    }
+
+    #[test]
+    fn validates_bedrock_host_rejects_shell_and_uri_injection() {
+        assert_eq!(validate_bedrock_host(" play.lbsg.net ").unwrap(), "play.lbsg.net");
+        assert!(validate_bedrock_host("").is_err());
+        assert!(validate_bedrock_host("play.example.net&calc.exe").is_err());
+        assert!(validate_bedrock_host("host|name").is_err());
+        assert!(validate_bedrock_host("bad host").is_err());
     }
 }

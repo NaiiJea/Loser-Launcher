@@ -385,8 +385,26 @@ body,
 [data-ui-style="pixel"] input[type="range"].client-slider::-webkit-slider-thumb {
   width: 12px;
   height: 16px;
+  border-radius: 0px;
   border: 2px solid #050507;
   box-shadow: inset 2px 2px 0 rgba(255, 255, 255, 0.35), inset -2px -2px 0 rgba(0, 0, 0, 0.35);
+}
+
+[data-ui-style="pixel"] input[type="range"].client-slider::-moz-range-thumb {
+  width: 12px;
+  height: 16px;
+  border-radius: 0px;
+  border: 2px solid #050507;
+}
+
+[data-ui-style="pixel"] ::-webkit-scrollbar-thumb {
+  border-radius: 0px;
+}
+
+/* Native select option contrast (Windows WebView2 dark popups) */
+select.glass-input option {
+  background-color: #111318;
+  color: #F4F4F5;
 }
 
 /* ---------------------------------------------------------------------------

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   X,
   ExternalLink,
@@ -36,6 +36,7 @@ export function MicrosoftLoginModal({
   const [localError, setLocalError] = useState<string | null>(null);
   const [copiedOpened, setCopiedOpened] = useState(false);
   const [remaining, setRemaining] = useState<number>(900);
+  const copyTimerRef = useRef<number | null>(null);
 
   const startFlow = useCallback(async () => {
     setLoading(true);
@@ -58,15 +59,35 @@ export function MicrosoftLoginModal({
       setPrompt(null);
       setLocalError(null);
       setCopiedOpened(false);
-      return;
+      api.cancelMsLogin().catch(() => {});
+      return undefined;
     }
     startFlow();
+    return () => {
+      api.cancelMsLogin().catch(() => {});
+    };
   }, [open, startFlow]);
 
   useEffect(() => {
-    if (!open || !prompt) return;
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!open || !prompt) return undefined;
     const id = window.setInterval(() => {
-      setRemaining((r) => (r > 0 ? r - 1 : 0));
+      setRemaining((r) => {
+        if (r <= 1) {
+          window.clearInterval(id);
+          api.cancelMsLogin().catch(() => {});
+          setLocalError('Device code expired before sign-in completed. Please try again.');
+          return 0;
+        }
+        return r - 1;
+      });
     }, 1000);
     return () => window.clearInterval(id);
   }, [open, prompt]);
@@ -74,6 +95,11 @@ export function MicrosoftLoginModal({
   if (!open) return null;
 
   const activeError = errorMessage || localError;
+
+  const handleClose = () => {
+    api.cancelMsLogin().catch(() => {});
+    onClose();
+  };
 
   const handleCopyAndOpen = async () => {
     if (!prompt) return;
@@ -88,7 +114,13 @@ export function MicrosoftLoginModal({
       window.open(prompt.verificationUri, '_blank', 'noopener,noreferrer');
     }
     setCopiedOpened(true);
-    window.setTimeout(() => setCopiedOpened(false), 3000);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = window.setTimeout(() => {
+      copyTimerRef.current = null;
+      setCopiedOpened(false);
+    }, 3000);
   };
 
   return (
@@ -116,7 +148,7 @@ export function MicrosoftLoginModal({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleClose}
             className="rounded-md p-1 text-zinc-400 hover:bg-white/[0.08] hover:text-zinc-100 cursor-pointer"
             aria-label="Close"
           >
@@ -139,7 +171,7 @@ export function MicrosoftLoginModal({
               <div className="flex justify-end gap-2">
                 <button
                   type="button"
-                  onClick={onClose}
+                  onClick={handleClose}
                   className="rounded-lg border border-white/[0.1] px-3.5 py-2 font-mono-code text-[11px] font-semibold uppercase tracking-wider text-zinc-300 hover:bg-white/[0.06] cursor-pointer"
                 >
                   CLOSE

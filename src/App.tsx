@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, AlertCircle, X } from 'lucide-react';
 import { Sidebar } from './components/Sidebar';
 import { TitleBar } from './components/TitleBar';
@@ -44,6 +44,7 @@ const FALLBACK_SETTINGS: LauncherSettings = {
   uiStyle: 'modern',
   discordRpcEnabled: true,
   discordAppId: null,
+  customJavaPath: null,
 };
 
 interface ToastItem {
@@ -71,6 +72,10 @@ export function App() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingInstance, setEditingInstance] = useState<Instance | null>(null);
   const [msModalOpen, setMsModalOpen] = useState(false);
+  const msModalOpenRef = useRef(msModalOpen);
+  useEffect(() => {
+    msModalOpenRef.current = msModalOpen;
+  }, [msModalOpen]);
   const [msError, setMsError] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [bedrockStatus, setBedrockStatus] = useState<BedrockStatus>({
@@ -116,55 +121,73 @@ export function App() {
     let active = true;
     const unsubs: Array<() => void> = [];
 
-    api.onDownloadProgress((ev) => {
-      if (!active) return;
-      setDownloadProgress(ev.done ? null : ev);
-    }).then((u) => (active ? unsubs.push(u) : u()));
+    api
+      .onDownloadProgress((ev) => {
+        if (!active) return;
+        setDownloadProgress(ev.done ? null : ev);
+      })
+      .then((u) => (active ? unsubs.push(u) : u()))
+      .catch(() => {});
 
-    api.onConsoleLog((ev) => {
-      if (!active) return;
-      setLogs((prev) => {
-        const next = [...prev, ev];
-        return next.length > 2000 ? next.slice(next.length - 2000) : next;
-      });
-    }).then((u) => (active ? unsubs.push(u) : u()));
+    api
+      .onConsoleLog((ev) => {
+        if (!active) return;
+        setLogs((prev) => {
+          const next = [...prev, ev];
+          return next.length > 2000 ? next.slice(next.length - 2000) : next;
+        });
+      })
+      .then((u) => (active ? unsubs.push(u) : u()))
+      .catch(() => {});
 
-    api.onLaunchState((ev) => {
-      if (!active) return;
-      setLaunchState(ev);
-      if (ev.state === 'Running' || ev.state === 'Idle') {
-        refreshInstances().catch(() => {});
-      }
-      if (ev.state === 'Crashed') {
-        notify(ev.message || 'CRASHED', 'error');
-      }
-    }).then((u) => (active ? unsubs.push(u) : u()));
-
-    api.onMsAuthComplete((account) => {
-      if (!active) return;
-      setMsError(null);
-      setMsModalOpen(false);
-      refreshAccounts().catch(() => {});
-      notify(`${account.username} • ONLINE`);
-    }).then((u) => (active ? unsubs.push(u) : u()));
-
-    api.onMsAuthError((err) => {
-      if (!active) return;
-      setMsError(err.message);
-      notify(err.message, 'error');
-    }).then((u) => (active ? unsubs.push(u) : u()));
-
-    api.onSignatureProgress((ev) => {
-      if (!active) return;
-      setPackProgress((prev) => {
-        if (ev.done) {
-          const next = { ...prev };
-          delete next[ev.packId];
-          return next;
+    api
+      .onLaunchState((ev) => {
+        if (!active) return;
+        setLaunchState(ev);
+        if (ev.state === 'Running' || ev.state === 'Idle') {
+          refreshInstances().catch(() => {});
         }
-        return { ...prev, [ev.packId]: ev };
-      });
-    }).then((u) => (active ? unsubs.push(u) : u()));
+        if (ev.state === 'Crashed') {
+          notify(ev.message || 'CRASHED', 'error');
+        }
+      })
+      .then((u) => (active ? unsubs.push(u) : u()))
+      .catch(() => {});
+
+    api
+      .onMsAuthComplete((account) => {
+        if (!active) return;
+        setMsError(null);
+        setMsModalOpen(false);
+        refreshAccounts().catch(() => {});
+        notify(`${account.username} • ONLINE`);
+      })
+      .then((u) => (active ? unsubs.push(u) : u()))
+      .catch(() => {});
+
+    api
+      .onMsAuthError((err) => {
+        if (!active || !msModalOpenRef.current) return;
+        setMsError(err.message);
+        notify(err.message, 'error');
+      })
+      .then((u) => (active ? unsubs.push(u) : u()))
+      .catch(() => {});
+
+    api
+      .onSignatureProgress((ev) => {
+        if (!active) return;
+        setPackProgress((prev) => {
+          if (ev.done) {
+            const next = { ...prev };
+            delete next[ev.packId];
+            return next;
+          }
+          return { ...prev, [ev.packId]: ev };
+        });
+      })
+      .then((u) => (active ? unsubs.push(u) : u()))
+      .catch(() => {});
 
     return () => {
       active = false;

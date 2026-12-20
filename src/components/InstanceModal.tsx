@@ -106,6 +106,7 @@ export function InstanceModal({
     api
       .getMinecraftVersions()
       .then((list) => setVersions(list))
+      .catch(() => setVersions([]))
       .finally(() => setLoadingVersions(false));
   }, [open, editing, defaults]);
 
@@ -121,6 +122,7 @@ export function InstanceModal({
           setLoaderVersion(stable.version);
         }
       })
+      .catch(() => setFabricVersions([]))
       .finally(() => setLoadingFabric(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, loader, mcVersion]);
@@ -228,7 +230,12 @@ export function InstanceModal({
                   key={item.id}
                   type="button"
                   disabled={!item.enabled}
-                  onClick={() => setLoader(item.id)}
+                  onClick={() => {
+                    if (item.id !== loader) {
+                      setLoader(item.id);
+                      setLoaderVersion('');
+                    }
+                  }}
                   className={`h-8 rounded-lg border font-mono-code text-[10px] font-semibold tracking-wider transition-colors ${
                     !item.enabled
                       ? 'border-white/[0.04] text-zinc-600 cursor-not-allowed'

@@ -10,7 +10,7 @@ import {
   Upload,
   Plus,
 } from 'lucide-react';
-import { api, resolveBackgroundSrc } from '../lib/tauri';
+import { api, isTauriRuntime, resolveBackgroundSrc } from '../lib/tauri';
 import { presetClassName } from '../components/BackgroundLayer';
 import { AccountBadge, PlayerAvatar } from '../components/Sidebar';
 import type {
@@ -83,7 +83,13 @@ export function SettingsView({
   const [draft, setDraft] = useState<LauncherSettings>(settings);
   const [saving, setSaving] = useState(false);
 
-  const [javaPref, setJavaPref] = useState(() => api.getJavaOverride());
+  const [javaPref, setJavaPref] = useState<{ mode: 'auto' | 'manual'; manualPath: string }>(() => {
+    const saved = api.getJavaOverride();
+    if (settings.customJavaPath) {
+      return { mode: 'manual', manualPath: settings.customJavaPath };
+    }
+    return saved;
+  });
   const [javaList, setJavaList] = useState<JavaInstallation[]>([]);
   const [javaScanning, setJavaScanning] = useState(false);
   const [downloadingJava, setDownloadingJava] = useState<number | null>(null);
@@ -92,9 +98,27 @@ export function SettingsView({
   const [refreshingSession, setRefreshingSession] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  const dirtyRef = useRef(false);
+
   useEffect(() => {
-    setDraft(settings);
+    if (!dirtyRef.current) {
+      setDraft(settings);
+    }
   }, [settings]);
+
+  useEffect(() => {
+    if (settings.customJavaPath) {
+      setJavaPref({ mode: 'manual', manualPath: settings.customJavaPath });
+    }
+  }, [settings.customJavaPath]);
+
+  const applyImmediatePatch = (patch: Partial<LauncherSettings>) => {
+    setDraft((prev) => {
+      const next = { ...prev, ...patch };
+      onPatchSettings(next);
+      return next;
+    });
+  };
 
   const scanJava = async () => {
     setJavaScanning(true);
@@ -112,12 +136,23 @@ export function SettingsView({
   const updateJavaPref = (next: { mode: 'auto' | 'manual'; manualPath: string }) => {
     setJavaPref(next);
     api.setJavaOverride(next);
+    const customJavaPath = next.mode === 'manual' ? next.manualPath.trim() || null : null;
+    dirtyRef.current = true;
+    setDraft((d) => ({ ...d, customJavaPath }));
+    if (next.mode === 'auto') {
+      applyImmediatePatch({ customJavaPath: null });
+    }
   };
 
   const handleSave = async () => {
     setSaving(true);
     try {
-      await onSaveSettings(draft);
+      const toSave: LauncherSettings = {
+        ...draft,
+        customJavaPath: javaPref.mode === 'manual' ? javaPref.manualPath.trim() || null : null,
+      };
+      await onSaveSettings(toSave);
+      dirtyRef.current = false;
       onNotify('SAVED');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'SAVE FAILED', 'error');
@@ -127,10 +162,16 @@ export function SettingsView({
   };
 
   const handlePickCustomImage = async () => {
-    const nativePath = await api.pickBackgroundImage();
-    if (nativePath) {
-      onPatchSettings({ backgroundPreset: 'custom', customBackgroundPath: nativePath });
-      onNotify('BACKGROUND SET');
+    if (isTauriRuntime()) {
+      try {
+        const nativePath = await api.pickBackgroundImage();
+        if (nativePath) {
+          applyImmediatePatch({ backgroundPreset: 'custom', customBackgroundPath: nativePath });
+          onNotify('BACKGROUND SET');
+        }
+      } catch (err) {
+        onNotify(err instanceof Error ? err.message : 'PICK FAILED', 'error');
+      }
       return;
     }
     // Browser preview fallback: open hidden file input
@@ -143,7 +184,7 @@ export function SettingsView({
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
-        onPatchSettings({ backgroundPreset: 'custom', customBackgroundPath: reader.result });
+        applyImmediatePatch({ backgroundPreset: 'custom', customBackgroundPath: reader.result });
         onNotify('BACKGROUND SET');
       }
     };
@@ -235,7 +276,7 @@ export function SettingsView({
                           key={style}
                           id={`settings-style-${style}`}
                           type="button"
-                          onClick={() => onPatchSettings({ uiStyle: style })}
+                          onClick={() => applyImmediatePatch({ uiStyle: style })}
                           className={`rounded px-3 py-1 font-mono-code text-[10px] font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
                             active
                               ? 'accent-btn'
@@ -262,7 +303,7 @@ export function SettingsView({
                           key={theme.id}
                           id={`settings-theme-${theme.id}`}
                           type="button"
-                          onClick={() => onPatchSettings({ colorTheme: theme.id })}
+                          onClick={() => applyImmediatePatch({ colorTheme: theme.id })}
                           className={`inline-flex h-8 items-center gap-2 rounded-lg border px-2.5 font-mono-code text-[10px] font-semibold tracking-wider transition-colors cursor-pointer ${
                             active
                               ? 'border-[var(--ll-accent)] bg-white/[0.09] text-white'
@@ -316,7 +357,7 @@ export function SettingsView({
                             if (isCustom && !draft.customBackgroundPath) {
                               handlePickCustomImage();
                             } else {
-                              onPatchSettings({ backgroundPreset: bg.id });
+                              applyImmediatePatch({ backgroundPreset: bg.id });
                             }
                           }}
                           className={`group relative h-12 overflow-hidden rounded-lg border transition-all cursor-pointer ${
@@ -360,7 +401,7 @@ export function SettingsView({
                       step={1}
                       value={draft.backgroundBlur}
                       onChange={(e) =>
-                        onPatchSettings({ backgroundBlur: Number(e.target.value) })
+                        applyImmediatePatch({ backgroundBlur: Number(e.target.value) })
                       }
                       className="client-slider w-full"
                     />
@@ -377,7 +418,7 @@ export function SettingsView({
                       step={1}
                       value={draft.backgroundDim}
                       onChange={(e) =>
-                        onPatchSettings({ backgroundDim: Number(e.target.value) })
+                        applyImmediatePatch({ backgroundDim: Number(e.target.value) })
                       }
                       className="client-slider w-full"
                     />
@@ -403,6 +444,7 @@ export function SettingsView({
                       step={256}
                       value={draft.defaultRamMinMb}
                       onChange={(e) => {
+                        dirtyRef.current = true;
                         const v = Number(e.target.value);
                         setDraft((d) => ({
                           ...d,
@@ -427,6 +469,7 @@ export function SettingsView({
                       step={256}
                       value={draft.defaultRamMaxMb}
                       onChange={(e) => {
+                        dirtyRef.current = true;
                         const v = Number(e.target.value);
                         setDraft((d) => ({
                           ...d,
@@ -452,7 +495,7 @@ export function SettingsView({
                     role="switch"
                     aria-checked={draft.discordRpcEnabled}
                     onClick={() =>
-                      onPatchSettings({ discordRpcEnabled: !draft.discordRpcEnabled })
+                      applyImmediatePatch({ discordRpcEnabled: !draft.discordRpcEnabled })
                     }
                     className={`rounded-md border px-2.5 py-0.5 font-mono-code text-[9.5px] font-bold uppercase tracking-wider transition-colors cursor-pointer ${
                       draft.discordRpcEnabled
@@ -474,14 +517,15 @@ export function SettingsView({
                     id="settings-discord-app-id"
                     type="text"
                     value={draft.discordAppId ?? ''}
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      dirtyRef.current = true;
                       setDraft((d) => ({
                         ...d,
                         discordAppId: e.target.value.trim() ? e.target.value : null,
-                      }))
-                    }
+                      }));
+                    }}
                     onBlur={() =>
-                      onPatchSettings({
+                      applyImmediatePatch({
                         discordAppId: draft.discordAppId?.trim() || null,
                       })
                     }
@@ -682,7 +726,10 @@ export function SettingsView({
                       <button
                         key={p.label}
                         type="button"
-                        onClick={() => setDraft((d) => ({ ...d, defaultJvmArgs: p.args }))}
+                        onClick={() => {
+                          dirtyRef.current = true;
+                          setDraft((d) => ({ ...d, defaultJvmArgs: p.args }));
+                        }}
                         className="rounded border border-white/[0.08] px-2 py-0.5 font-mono-code text-[9.5px] font-semibold text-zinc-400 hover:bg-white/[0.07] hover:text-zinc-100 cursor-pointer"
                       >
                         {p.label}
@@ -691,9 +738,12 @@ export function SettingsView({
                   </div>
                 </div>
                 <textarea
-                  rows={2}
+                  rows={3}
                   value={draft.defaultJvmArgs}
-                  onChange={(e) => setDraft((d) => ({ ...d, defaultJvmArgs: e.target.value }))}
+                  onChange={(e) => {
+                    dirtyRef.current = true;
+                    setDraft((d) => ({ ...d, defaultJvmArgs: e.target.value }));
+                  }}
                   className="glass-input w-full rounded-lg px-3 py-2 font-mono-code text-[11px] leading-relaxed resize-none"
                 />
               </section>
@@ -711,7 +761,10 @@ export function SettingsView({
                     id="settings-server-ip"
                     type="text"
                     value={draft.serverStatusIp}
-                    onChange={(e) => setDraft((d) => ({ ...d, serverStatusIp: e.target.value }))}
+                    onChange={(e) => {
+                      dirtyRef.current = true;
+                      setDraft((d) => ({ ...d, serverStatusIp: e.target.value }));
+                    }}
                     className="glass-input h-8 w-full rounded-lg px-2.5 font-mono-code text-[11.5px]"
                   />
                 </div>
@@ -728,15 +781,16 @@ export function SettingsView({
                     min={2}
                     max={32}
                     value={draft.maxConcurrentDownloads}
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      dirtyRef.current = true;
                       setDraft((d) => ({
                         ...d,
                         maxConcurrentDownloads: Math.max(
                           2,
                           Math.min(32, Number(e.target.value) || 8)
                         ),
-                      }))
-                    }
+                      }));
+                    }}
                     className="glass-input h-8 w-full rounded-lg px-2.5 font-mono-code text-[11.5px]"
                   />
                 </div>

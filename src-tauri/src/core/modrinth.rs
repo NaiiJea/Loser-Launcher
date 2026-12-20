@@ -48,6 +48,7 @@ pub fn build_search_facets(mc_version: &str, loader: &str, category: Option<&str
     serde_json::to_string(&facets).unwrap_or_else(|_| "[]".into())
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn search_mods(
     client: &reqwest::Client,
     query: &str,

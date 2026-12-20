@@ -2,16 +2,21 @@ pub mod commands;
 pub mod core;
 pub mod error;
 
+use tauri::Manager;
+
 use commands::AppState;
 use core::{auth, bedrock, media, signature_packs, skins};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let app_state = AppState::new().expect("Failed to initialize Loser Launcher state");
-
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .manage(app_state)
+        .setup(|app| {
+            let app_state = AppState::new()
+                .map_err(|e| Box::<dyn std::error::Error>::from(e.to_string()))?;
+            app.manage(app_state);
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             commands::list_instances,
             commands::create_instance,
@@ -29,6 +34,7 @@ pub fn run() {
             commands::detect_java_installations,
             commands::download_java_runtime,
             auth::start_ms_login,
+            auth::cancel_ms_login,
             auth::get_accounts,
             auth::create_offline_account,
             auth::set_active_account,

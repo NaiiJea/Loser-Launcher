@@ -63,7 +63,7 @@ pub fn list_skins_in_dir(paths: &AppPaths) -> LauncherResult<Vec<SavedSkin>> {
             modified_secs,
         });
     }
-    items.sort_by(|a, b| b.modified_secs.cmp(&a.modified_secs));
+    items.sort_by_key(|a| std::cmp::Reverse(a.modified_secs));
     Ok(items)
 }
 
@@ -134,7 +134,15 @@ pub async fn import_skin(
             })
             .await
             .map_err(|e| LauncherError::Process(format!("File dialog failed: {e}")))?;
-            picked.map(|fp| fp.to_string())
+            match picked {
+                Some(fp) => {
+                    let path = fp.into_path().map_err(|e| {
+                        LauncherError::InvalidInput(format!("Invalid selected file path: {e}"))
+                    })?;
+                    Some(path.to_string_lossy().to_string())
+                }
+                None => None,
+            }
         }
     };
 

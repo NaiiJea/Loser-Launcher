@@ -177,13 +177,43 @@ where
     }
 }
 
+#[derive(Clone)]
 pub struct AccountManager {
     paths: AppPaths,
+    file_lock: std::sync::Arc<std::sync::Mutex<()>>,
+    login_seq: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    cancel_notify: std::sync::Arc<tokio::sync::Notify>,
 }
 
 impl AccountManager {
     pub fn new(paths: AppPaths) -> Self {
-        Self { paths }
+        Self {
+            paths,
+            file_lock: std::sync::Arc::new(std::sync::Mutex::new(())),
+            login_seq: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            cancel_notify: std::sync::Arc::new(tokio::sync::Notify::new()),
+        }
+    }
+
+    pub fn next_login_attempt(
+        &self,
+    ) -> (
+        u64,
+        std::sync::Arc<std::sync::atomic::AtomicU64>,
+        std::sync::Arc<tokio::sync::Notify>,
+    ) {
+        let id = self
+            .login_seq
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            + 1;
+        self.cancel_notify.notify_waiters();
+        (id, self.login_seq.clone(), self.cancel_notify.clone())
+    }
+
+    pub fn cancel_login(&self) {
+        self.login_seq
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.cancel_notify.notify_waiters();
     }
 
     pub fn msa_db(&self) -> msa::Database {
@@ -196,6 +226,9 @@ impl AccountManager {
             return Ok(AccountsStateFile::default());
         }
         let raw = std::fs::read_to_string(file)?;
+        if raw.trim().is_empty() {
+            return Ok(AccountsStateFile::default());
+        }
         if let Ok(parsed) = serde_json::from_str::<AccountsStateFile>(&raw) {
             return Ok(parsed);
         }
@@ -220,13 +253,30 @@ impl AccountManager {
     }
 
     fn write_state(&self, state: &AccountsStateFile) -> LauncherResult<()> {
-        let tmp = self.paths.accounts_file().with_extension("json.tmp");
+        let target = self.paths.accounts_file();
+        let tmp = target.with_file_name(format!("accounts.{}.tmp", Uuid::new_v4()));
         std::fs::write(&tmp, serde_json::to_string_pretty(state)?)?;
-        std::fs::rename(&tmp, self.paths.accounts_file())?;
+        restrict_file_permissions(&tmp);
+        if let Err(err) = std::fs::rename(&tmp, &target) {
+            if target.exists() && std::fs::remove_file(&target).is_ok() {
+                if let Err(retry_err) = std::fs::rename(&tmp, &target) {
+                    let _ = std::fs::remove_file(&tmp);
+                    return Err(retry_err.into());
+                }
+            } else {
+                let _ = std::fs::remove_file(&tmp);
+                return Err(err.into());
+            }
+        }
+        restrict_file_permissions(&target);
         Ok(())
     }
 
     fn store_msa_account(&self, msa_account: msa::Account) -> LauncherResult<Account> {
+        let _guard = self
+            .file_lock
+            .lock()
+            .map_err(|_| LauncherError::Auth("Account store lock poisoned".into()))?;
         let uuid_str = msa_account.uuid().to_string();
         let username = msa_account.username().to_string();
         let db = self.msa_db();
@@ -247,8 +297,7 @@ impl AccountManager {
         })
     }
 
-    /// List all saved Microsoft and Offline accounts (without exposing any tokens).
-    pub fn list(&self) -> LauncherResult<Vec<Account>> {
+    fn list_unlocked(&self) -> LauncherResult<Vec<Account>> {
         let state = self.read_state()?;
         let mut accounts = Vec::new();
 
@@ -291,6 +340,15 @@ impl AccountManager {
         Ok(accounts)
     }
 
+    /// List all saved Microsoft and Offline accounts (without exposing any tokens).
+    pub fn list(&self) -> LauncherResult<Vec<Account>> {
+        let _guard = self
+            .file_lock
+            .lock()
+            .map_err(|_| LauncherError::Auth("Account store lock poisoned".into()))?;
+        self.list_unlocked()
+    }
+
     pub fn active(&self) -> LauncherResult<Option<Account>> {
         let list = self.list()?;
         Ok(list
@@ -302,6 +360,10 @@ impl AccountManager {
 
     pub fn create_offline(&self, username: &str) -> LauncherResult<Account> {
         let clean = validate_offline_username(username)?;
+        let _guard = self
+            .file_lock
+            .lock()
+            .map_err(|_| LauncherError::Auth("Account store lock poisoned".into()))?;
         let mut state = self.read_state()?;
         let id = Uuid::new_v4().to_string();
         let uuid = offline_uuid(&clean);
@@ -323,7 +385,11 @@ impl AccountManager {
     }
 
     pub fn set_active(&self, account_id: &str) -> LauncherResult<Account> {
-        let list = self.list()?;
+        let _guard = self
+            .file_lock
+            .lock()
+            .map_err(|_| LauncherError::Auth("Account store lock poisoned".into()))?;
+        let list = self.list_unlocked()?;
         let Some(mut found) = list.into_iter().find(|a| a.id == account_id) else {
             return Err(LauncherError::NotFound(format!(
                 "Account '{account_id}' not found"
@@ -337,6 +403,10 @@ impl AccountManager {
     }
 
     pub fn remove(&self, account_id: &str) -> LauncherResult<()> {
+        let _guard = self
+            .file_lock
+            .lock()
+            .map_err(|_| LauncherError::Auth("Account store lock poisoned".into()))?;
         let mut removed = false;
 
         // Try removing from Microsoft Database if ID parses as UUID
@@ -368,7 +438,7 @@ impl AccountManager {
         self.write_state(&state)?;
 
         // Pick next available account as active
-        if let Some(first) = self.list()?.first() {
+        if let Some(first) = self.list_unlocked()?.first() {
             let mut next_state = self.read_state()?;
             next_state.active_id = Some(first.id.clone());
             self.write_state(&next_state)?;
@@ -464,12 +534,18 @@ pub async fn start_ms_login(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> LauncherResult<DeviceCodeResponse> {
+    let (attempt_id, seq_ref, notify_ref) = state.accounts.next_login_attempt();
     let client_id = effective_ms_client_id();
     let flow = run_msa_thread(move || {
         let auth = msa::Auth::new(&client_id);
         auth.request_device_code()
     })
     .await?;
+
+    // User closed the modal or started a newer attempt while requesting the device code.
+    if seq_ref.load(std::sync::atomic::Ordering::SeqCst) != attempt_id {
+        return Err(LauncherError::Auth("Microsoft sign-in cancelled.".into()));
+    }
 
     let response = DeviceCodeResponse {
         user_code: flow.user_code().to_string(),
@@ -478,35 +554,87 @@ pub async fn start_ms_login(
         message: flow.message().to_string(),
     };
 
-    let paths = state.paths.clone();
+    let (tx, rx) = tokio::sync::oneshot::channel();
     std::thread::spawn(move || {
-        let mgr = AccountManager::new(paths);
-        match flow.wait() {
-            Ok(msa_account) => match mgr.store_msa_account(msa_account) {
-                Ok(account) => {
-                    let _ = app.emit("auth:ms-complete", account);
+        let _ = tx.send(flow.wait());
+    });
+
+    let mgr = state.accounts.clone();
+    tokio::spawn(async move {
+        let timeout = tokio::time::sleep(std::time::Duration::from_secs(
+            DEFAULT_DEVICE_CODE_EXPIRES_SECS + 15,
+        ));
+        tokio::pin!(timeout);
+        tokio::pin!(rx);
+
+        loop {
+            let notified = notify_ref.notified();
+            tokio::select! {
+                _ = notified => {
+                    if seq_ref.load(std::sync::atomic::Ordering::SeqCst) != attempt_id {
+                        return;
+                    }
                 }
-                Err(err) => {
-                    let _ = app.emit(
-                        "auth:ms-error",
-                        MsAuthErrorEvent {
-                            message: err.to_string(),
+                _ = &mut timeout => {
+                    if seq_ref.load(std::sync::atomic::Ordering::SeqCst) == attempt_id {
+                        seq_ref.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        let _ = app.emit(
+                            "auth:ms-error",
+                            MsAuthErrorEvent {
+                                message: "Device code expired before sign-in completed. Please try again.".into(),
+                            },
+                        );
+                    }
+                    return;
+                }
+                res = &mut rx => {
+                    if seq_ref.load(std::sync::atomic::Ordering::SeqCst) != attempt_id {
+                        return;
+                    }
+                    match res {
+                        Ok(Ok(msa_account)) => match mgr.store_msa_account(msa_account) {
+                            Ok(account) => {
+                                let _ = app.emit("auth:ms-complete", account);
+                            }
+                            Err(err) => {
+                                let _ = app.emit(
+                                    "auth:ms-error",
+                                    MsAuthErrorEvent {
+                                        message: err.to_string(),
+                                    },
+                                );
+                            }
                         },
-                    );
+                        Ok(Err(err)) => {
+                            let _ = app.emit(
+                                "auth:ms-error",
+                                MsAuthErrorEvent {
+                                    message: format_msa_error(err),
+                                },
+                            );
+                        }
+                        Err(_) => {
+                            let _ = app.emit(
+                                "auth:ms-error",
+                                MsAuthErrorEvent {
+                                    message: "Microsoft authentication worker terminated unexpectedly.".into(),
+                                },
+                            );
+                        }
+                    }
+                    return;
                 }
-            },
-            Err(err) => {
-                let _ = app.emit(
-                    "auth:ms-error",
-                    MsAuthErrorEvent {
-                        message: format_msa_error(err),
-                    },
-                );
             }
         }
     });
 
     Ok(response)
+}
+
+#[tauri::command]
+pub fn cancel_ms_login(state: State<'_, AppState>) -> LauncherResult<()> {
+    state.accounts.cancel_login();
+    Ok(())
 }
 
 #[tauri::command]
@@ -582,6 +710,22 @@ mod tests {
         let dbg = format!("{session:?}");
         assert!(!dbg.contains("SUPER_SECRET_TOKEN"));
         assert!(dbg.contains("[REDACTED]"));
+    }
+
+    #[test]
+    fn cancel_login_invalidates_previous_attempt() {
+        let tmp = tempdir().unwrap();
+        let paths = AppPaths::with_base(tmp.path().to_path_buf()).unwrap();
+        let mgr = AccountManager::new(paths);
+
+        let (attempt_1, seq, _) = mgr.next_login_attempt();
+        assert_eq!(seq.load(std::sync::atomic::Ordering::SeqCst), attempt_1);
+
+        mgr.cancel_login();
+        assert_ne!(seq.load(std::sync::atomic::Ordering::SeqCst), attempt_1);
+
+        let (attempt_2, _, _) = mgr.next_login_attempt();
+        assert!(attempt_2 > attempt_1);
     }
 
     #[test]

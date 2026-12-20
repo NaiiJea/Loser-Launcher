@@ -56,7 +56,7 @@ export function ServerStatusWidget({ serverIp, onChangeIp }: ServerStatusWidgetP
   };
 
   return (
-    <div className="surface-card rounded-xl p-4">
+    <div className="ll-card rounded-xl p-4">
       <div className="flex items-center justify-between gap-2 mb-3">
         <div className="flex items-center gap-2 text-[12px] font-medium text-zinc-400">
           <Server className="h-3.5 w-3.5 text-zinc-500" />
@@ -94,7 +94,7 @@ export function ServerStatusWidget({ serverIp, onChangeIp }: ServerStatusWidgetP
               if (e.key === 'Escape') setEditing(false);
             }}
             placeholder="mc.hypixel.net"
-            className="surface-input h-8 flex-1 rounded-lg px-2.5 font-mono-code text-[12px]"
+            className="glass-input h-8 flex-1 rounded-lg px-2.5 font-mono-code text-[12px]"
             autoFocus
           />
           <button

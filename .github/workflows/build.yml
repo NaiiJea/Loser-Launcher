@@ -24,10 +24,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: 22
           cache: 'npm'
@@ -45,6 +45,11 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libssl-dev \
             libwebkit2gtk-4.1-dev \
             libgtk-3-dev \
             libappindicator3-dev \
@@ -61,24 +66,29 @@ jobs:
 
       - name: Build and publish release on version tag
         if: startsWith(github.ref, 'refs/tags/v')
-        uses: tauri-apps/tauri-action@v0
+        uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tagName: ${{ github.ref_name }}
           releaseName: 'Loser Launcher ${{ github.ref_name }}'
-          releaseBody: 'See assets below for Windows (.msi / .exe) and Linux (.AppImage) builds.'
+          releaseBody: 'See assets below for Windows (.msi / .exe) and Linux (.AppImage / .deb) builds.'
           releaseDraft: true
           prerelease: false
           args: ${{ matrix.args }}
 
       - name: Build artifacts on manual dispatch
         if: github.event_name == 'workflow_dispatch'
-        run: npm run tauri build -- ${{ matrix.args }}
+        run: |
+          if [ -n "${{ matrix.args }}" ]; then
+            npm run tauri build -- ${{ matrix.args }}
+          else
+            npm run tauri build
+          fi
 
       - name: Upload Windows artifacts
         if: github.event_name == 'workflow_dispatch' && matrix.platform == 'windows-latest'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: loser-launcher-windows
           path: |
@@ -87,8 +97,9 @@ jobs:
 
       - name: Upload Linux artifacts
         if: github.event_name == 'workflow_dispatch' && matrix.platform == 'ubuntu-22.04'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: loser-launcher-linux
           path: |
             src-tauri/target/release/bundle/appimage/*.AppImage
+            src-tauri/target/release/bundle/deb/*.deb

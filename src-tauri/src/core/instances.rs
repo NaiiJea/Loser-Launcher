@@ -80,13 +80,18 @@ pub struct ContentPackItem {
     pub size_bytes: u64,
 }
 
+#[derive(Clone)]
 pub struct InstanceManager {
     paths: AppPaths,
+    lock: std::sync::Arc<std::sync::Mutex<()>>,
 }
 
 impl InstanceManager {
     pub fn new(paths: AppPaths) -> Self {
-        Self { paths }
+        Self {
+            paths,
+            lock: std::sync::Arc::new(std::sync::Mutex::new(())),
+        }
     }
 
     fn read_raw(&self) -> LauncherResult<Vec<Instance>> {
@@ -95,19 +100,37 @@ impl InstanceManager {
             return Ok(vec![]);
         }
         let raw = std::fs::read_to_string(file)?;
+        if raw.trim().is_empty() {
+            return Ok(vec![]);
+        }
         let list: Vec<Instance> = serde_json::from_str(&raw)?;
         Ok(list)
     }
 
     fn write_raw(&self, instances: &[Instance]) -> LauncherResult<()> {
-        let tmp = self.paths.instances_file().with_extension("json.tmp");
+        let target = self.paths.instances_file();
+        let tmp = target.with_file_name(format!("instances.{}.tmp", Uuid::new_v4()));
         let data = serde_json::to_string_pretty(instances)?;
         std::fs::write(&tmp, data)?;
-        std::fs::rename(&tmp, self.paths.instances_file())?;
+        if let Err(err) = std::fs::rename(&tmp, &target) {
+            if target.exists() && std::fs::remove_file(&target).is_ok() {
+                if let Err(retry_err) = std::fs::rename(&tmp, &target) {
+                    let _ = std::fs::remove_file(&tmp);
+                    return Err(retry_err.into());
+                }
+            } else {
+                let _ = std::fs::remove_file(&tmp);
+                return Err(err.into());
+            }
+        }
         Ok(())
     }
 
     pub fn list(&self) -> LauncherResult<Vec<Instance>> {
+        let _guard = self
+            .lock
+            .lock()
+            .map_err(|_| LauncherError::Process("Instance store lock poisoned".into()))?;
         let mut list = self.read_raw()?;
         for inst in &mut list {
             inst.mod_count = count_mods_in_dir(Path::new(&inst.game_dir));
@@ -165,6 +188,10 @@ impl InstanceManager {
             total_playtime_secs: 0,
         };
 
+        let _guard = self
+            .lock
+            .lock()
+            .map_err(|_| LauncherError::Process("Instance store lock poisoned".into()))?;
         let mut list = self.read_raw()?;
         list.insert(0, instance.clone());
         self.write_raw(&list)?;
@@ -179,6 +206,10 @@ impl InstanceManager {
         let ram_min = req.ram_min_mb.clamp(512, 32768);
         let ram_max = req.ram_max_mb.clamp(ram_min, 32768);
 
+        let _guard = self
+            .lock
+            .lock()
+            .map_err(|_| LauncherError::Process("Instance store lock poisoned".into()))?;
         let mut list = self.read_raw()?;
         let Some(target) = list.iter_mut().find(|i| i.id == req.id) else {
             return Err(LauncherError::NotFound(format!("Instance '{}' not found", req.id)));
@@ -205,12 +236,19 @@ impl InstanceManager {
     }
 
     pub fn delete(&self, id: &str) -> LauncherResult<()> {
-        let mut list = self.read_raw()?;
-        let Some(pos) = list.iter().position(|i| i.id == id) else {
-            return Err(LauncherError::NotFound(format!("Instance '{id}' not found")));
+        let removed = {
+            let _guard = self
+                .lock
+                .lock()
+                .map_err(|_| LauncherError::Process("Instance store lock poisoned".into()))?;
+            let mut list = self.read_raw()?;
+            let Some(pos) = list.iter().position(|i| i.id == id) else {
+                return Err(LauncherError::NotFound(format!("Instance '{id}' not found")));
+            };
+            let removed = list.remove(pos);
+            self.write_raw(&list)?;
+            removed
         };
-        let removed = list.remove(pos);
-        self.write_raw(&list)?;
 
         let dir = Path::new(&removed.game_dir);
         if dir.exists() && dir.starts_with(self.paths.instances_root()) {
@@ -220,6 +258,10 @@ impl InstanceManager {
     }
 
     pub fn touch_last_played(&self, id: &str) -> LauncherResult<()> {
+        let _guard = self
+            .lock
+            .lock()
+            .map_err(|_| LauncherError::Process("Instance store lock poisoned".into()))?;
         let mut list = self.read_raw()?;
         if let Some(target) = list.iter_mut().find(|i| i.id == id) {
             target.last_played = Some(Utc::now().to_rfc3339());
@@ -257,7 +299,7 @@ impl InstanceManager {
                 display_name,
             });
         }
-        mods.sort_by(|a, b| a.file_name.to_lowercase().cmp(&b.file_name.to_lowercase()));
+        mods.sort_by_key(|a| a.file_name.to_lowercase());
         Ok(mods)
     }
 
@@ -294,6 +336,10 @@ impl InstanceManager {
     }
 
     pub fn add_playtime(&self, id: &str, elapsed_secs: u64) -> LauncherResult<()> {
+        let _guard = self
+            .lock
+            .lock()
+            .map_err(|_| LauncherError::Process("Instance store lock poisoned".into()))?;
         let mut list = self.read_raw()?;
         if let Some(target) = list.iter_mut().find(|i| i.id == id) {
             target.total_playtime_secs = target.total_playtime_secs.saturating_add(elapsed_secs);
@@ -343,7 +389,7 @@ impl InstanceManager {
                 size_bytes,
             });
         }
-        items.sort_by(|a, b| a.file_name.to_lowercase().cmp(&b.file_name.to_lowercase()));
+        items.sort_by_key(|a| a.file_name.to_lowercase());
         Ok(items)
     }
 

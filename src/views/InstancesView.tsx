@@ -105,6 +105,56 @@ export function InstancesView({
     loadContent();
   }, [loadContent]);
 
+  useEffect(() => {
+    if (!isTauriRuntime() || !selectedInstance || contentTab === 'mods') {
+      return undefined;
+    }
+    let active = true;
+    let unsub: (() => void) | null = null;
+    const instId = selectedInstance.id;
+    const kind = contentTab;
+
+    api
+      .onFileDrop(async (paths, state) => {
+        if (!active) return;
+        if (state === 'over') {
+          setDragging(true);
+          return;
+        }
+        setDragging(false);
+        if (state !== 'drop' || paths.length === 0) return;
+
+        let count = 0;
+        for (const p of paths) {
+          if (!p.toLowerCase().endsWith('.zip')) continue;
+          try {
+            const added = await api.importContentPack(instId, kind, p);
+            if (added) count++;
+          } catch {
+            // Skip individual invalid files in multi-file drops
+          }
+        }
+        if (!active) return;
+        if (count > 0) {
+          await loadContent();
+          onNotify?.(`IMPORTED ${count}`);
+        } else {
+          onNotify?.('ZIP ONLY', 'error');
+        }
+      })
+      .then((u) => {
+        if (active) unsub = u;
+        else u();
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+      setDragging(false);
+      unsub?.();
+    };
+  }, [selectedInstance, contentTab, loadContent, onNotify]);
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return instances;
@@ -358,13 +408,16 @@ export function InstancesView({
         {selectedInstance && (
           <div
             onDragOver={(e) => {
-              if (contentTab === 'mods') return;
+              if (contentTab === 'mods' || isTauriRuntime()) return;
               e.preventDefault();
               setDragging(true);
             }}
-            onDragLeave={() => setDragging(false)}
+            onDragLeave={() => {
+              if (isTauriRuntime()) return;
+              setDragging(false);
+            }}
             onDrop={(e) => {
-              if (contentTab === 'mods') return;
+              if (contentTab === 'mods' || isTauriRuntime()) return;
               e.preventDefault();
               setDragging(false);
               handleMockImportFiles(e.dataTransfer.files);

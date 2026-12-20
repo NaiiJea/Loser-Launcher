@@ -83,7 +83,7 @@ export function PacksView({
             <span
               className={`relative h-5 w-9 rounded-full border transition-colors ${
                 includeOptional
-                  ? 'border-[var(--ll-accent)]/60 accent-btn/30'
+                  ? 'border-accent accent-tint-soft'
                   : 'border-white/[0.12] bg-black/50'
               }`}
             >
@@ -121,7 +121,7 @@ export function PacksView({
                 >
                   {/* Top Row: Name + Tag Pill */}
                   <div className="flex items-start justify-between gap-2">
-                    <h2 className="font-display text-[17px] font-bold tracking-tight text-white">
+                    <h2 className="min-w-0 break-words font-display text-[17px] font-bold tracking-tight text-white">
                       {pack.name}
                     </h2>
                     <span className="shrink-0 rounded-md border border-white/[0.1] bg-white/[0.06] px-2 py-0.5 font-mono-code text-[9.5px] font-semibold uppercase tracking-[0.12em] text-zinc-200">

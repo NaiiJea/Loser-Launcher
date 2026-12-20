@@ -60,7 +60,7 @@ pub fn scan_screenshots(instances: &[Instance]) -> Vec<ScreenshotItem> {
             ));
         }
     }
-    items.sort_by(|a, b| b.0.cmp(&a.0));
+    items.sort_by_key(|a| std::cmp::Reverse(a.0));
     items.into_iter().map(|(_, item)| item).collect()
 }
 
@@ -74,7 +74,9 @@ pub fn list_screenshots(state: State<'_, AppState>) -> LauncherResult<Vec<Screen
 pub fn copy_screenshot_to_clipboard(path: String) -> LauncherResult<()> {
     let file = std::fs::File::open(&path)?;
     let mut decoder = png::Decoder::new(file);
-    decoder.set_transformations(png::Transformations::normalize_to_color8());
+    decoder.set_transformations(
+        png::Transformations::EXPAND | png::Transformations::STRIP_16,
+    );
     let mut reader = decoder
         .read_info()
         .map_err(|e| LauncherError::Process(format!("Failed to decode PNG: {e}")))?;
@@ -88,14 +90,14 @@ pub fn copy_screenshot_to_clipboard(path: String) -> LauncherResult<()> {
         png::ColorType::Rgba => raw.to_vec(),
         png::ColorType::Rgb => {
             let mut out = Vec::with_capacity((info.width * info.height * 4) as usize);
-            for chunk in raw.chunks_exact(3) {
+            for chunk in raw.as_chunks::<3>().0 {
                 out.extend_from_slice(&[chunk[0], chunk[1], chunk[2], 255]);
             }
             out
         }
         png::ColorType::GrayscaleAlpha => {
             let mut out = Vec::with_capacity((info.width * info.height * 4) as usize);
-            for chunk in raw.chunks_exact(2) {
+            for chunk in raw.as_chunks::<2>().0 {
                 out.extend_from_slice(&[chunk[0], chunk[0], chunk[0], chunk[1]]);
             }
             out
@@ -114,28 +116,43 @@ pub fn copy_screenshot_to_clipboard(path: String) -> LauncherResult<()> {
         }
     };
 
-    let mut clipboard =
-        arboard::Clipboard::new().map_err(|e| LauncherError::Process(e.to_string()))?;
-    clipboard
-        .set_image(arboard::ImageData {
-            width: info.width as usize,
-            height: info.height as usize,
-            bytes: Cow::Owned(rgba),
-        })
-        .map_err(|e| LauncherError::Process(e.to_string()))?;
+    static CLIPBOARD: std::sync::OnceLock<std::sync::Mutex<Option<arboard::Clipboard>>> =
+        std::sync::OnceLock::new();
+    let mutex = CLIPBOARD.get_or_init(|| std::sync::Mutex::new(None));
+    let mut guard = mutex
+        .lock()
+        .map_err(|_| LauncherError::Process("Clipboard lock poisoned".into()))?;
+    if guard.is_none() {
+        *guard = Some(
+            arboard::Clipboard::new().map_err(|e| LauncherError::Process(e.to_string()))?,
+        );
+    }
+    if let Some(clipboard) = guard.as_mut() {
+        clipboard
+            .set_image(arboard::ImageData {
+                width: info.width as usize,
+                height: info.height as usize,
+                bytes: Cow::Owned(rgba),
+            })
+            .map_err(|e| LauncherError::Process(e.to_string()))?;
+    }
     Ok(())
 }
 
 #[tauri::command]
 pub fn reveal_screenshot(path: String) -> LauncherResult<()> {
     let target = Path::new(&path);
-    if !target.exists() {
+    if !target.is_file() {
         return Err(LauncherError::NotFound("Screenshot not found".into()));
     }
     #[cfg(target_os = "windows")]
     {
+        use std::os::windows::process::CommandExt;
+        let canonical = std::fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
+        let raw_path = canonical.to_string_lossy();
+        let clean_path = raw_path.strip_prefix(r"\\?\").unwrap_or(&raw_path);
         std::process::Command::new("explorer")
-            .args(["/select,", &path])
+            .raw_arg(format!("/select,\"{clean_path}\""))
             .spawn()?;
     }
     #[cfg(target_os = "macos")]

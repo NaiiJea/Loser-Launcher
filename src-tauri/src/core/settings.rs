@@ -77,6 +77,8 @@ pub struct LauncherSettings {
     pub discord_rpc_enabled: bool,
     #[serde(default)]
     pub discord_app_id: Option<String>,
+    #[serde(default)]
+    pub custom_java_path: Option<String>,
 }
 
 impl Default for LauncherSettings {
@@ -95,6 +97,7 @@ impl Default for LauncherSettings {
             ui_style: default_ui_style(),
             discord_rpc_enabled: true,
             discord_app_id: None,
+            custom_java_path: None,
         }
     }
 }
@@ -105,6 +108,9 @@ pub fn load_settings(paths: &AppPaths) -> LauncherResult<LauncherSettings> {
         return Ok(LauncherSettings::default());
     }
     let raw = std::fs::read_to_string(file)?;
+    if raw.trim().is_empty() {
+        return Ok(LauncherSettings::default());
+    }
     let parsed: LauncherSettings = serde_json::from_str(&raw)?;
     Ok(parsed)
 }
@@ -136,11 +142,27 @@ pub fn save_settings(
             .as_ref()
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty()),
+        custom_java_path: settings
+            .custom_java_path
+            .as_ref()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
     };
-    let tmp = paths.settings_file().with_extension("json.tmp");
+    let settings_file = paths.settings_file();
+    let tmp = settings_file.with_file_name(format!("settings.{}.tmp", uuid::Uuid::new_v4()));
     let data = serde_json::to_string_pretty(&sanitized)?;
     std::fs::write(&tmp, data)?;
-    std::fs::rename(&tmp, paths.settings_file())?;
+    if let Err(err) = std::fs::rename(&tmp, &settings_file) {
+        if settings_file.exists() && std::fs::remove_file(&settings_file).is_ok() {
+            if let Err(retry_err) = std::fs::rename(&tmp, &settings_file) {
+                let _ = std::fs::remove_file(&tmp);
+                return Err(retry_err.into());
+            }
+        } else {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(err.into());
+        }
+    }
     Ok(sanitized)
 }
 
