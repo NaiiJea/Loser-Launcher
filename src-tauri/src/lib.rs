@@ -11,6 +11,8 @@ use core::{auth, bedrock, media, signature_packs, skins};
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .setup(|app| {
             let app_state = AppState::new()
                 .map_err(|e| Box::<dyn std::error::Error>::from(e.to_string()))?;

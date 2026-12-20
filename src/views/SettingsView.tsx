@@ -12,6 +12,8 @@ import {
 } from 'lucide-react';
 import { api, isTauriRuntime, resolveBackgroundSrc } from '../lib/tauri';
 import { presetClassName } from '../components/BackgroundLayer';
+import { getVersion } from '@tauri-apps/api/app';
+import type { UpdateInfo } from '../lib/updater';
 import { AccountBadge, PlayerAvatar } from '../components/Sidebar';
 import type {
   Account,
@@ -30,6 +32,8 @@ interface SettingsViewProps {
   onOpenMsLogin: () => void;
   onSaveSettings: (s: LauncherSettings) => Promise<void>;
   onNotify: (msg: string, type?: 'info' | 'error') => void;
+  updateInfo: UpdateInfo | null;
+  onCheckUpdates: () => Promise<UpdateInfo | null>;
 }
 
 const TEMURIN_MAJORS = [8, 17, 21, 25];
@@ -79,9 +83,16 @@ export function SettingsView({
   onOpenMsLogin,
   onSaveSettings,
   onNotify,
+  updateInfo,
+  onCheckUpdates,
 }: SettingsViewProps) {
   const [draft, setDraft] = useState<LauncherSettings>(settings);
   const [saving, setSaving] = useState(false);
+  const [version, setVersion] = useState('0.1.0');
+  const [updateStatus, setUpdateStatus] = useState('');
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
+
+  useEffect(() => { if (isTauriRuntime()) getVersion().then(setVersion).catch(() => {}); }, []);
 
   const [javaPref, setJavaPref] = useState<{ mode: 'auto' | 'manual'; manualPath: string }>(() => {
     const saved = api.getJavaOverride();
@@ -255,6 +266,11 @@ export function SettingsView({
         {/* Two-Column Body */}
         <div className="flex-1 overflow-y-auto p-5">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            <section className="ll-card rounded-xl p-4 lg:col-span-2 flex items-center justify-between">
+              <div><div className="font-mono-code text-[10px] uppercase tracking-[0.14em] text-zinc-500">VERSION</div><div className="mt-1 font-mono-code text-xs text-zinc-200">v{version}</div></div>
+              <div className="flex items-center gap-3"><span className="font-mono-code text-[9px] text-zinc-500">{updateStatus}</span><button type="button" disabled={checkingUpdates} onClick={async () => { setCheckingUpdates(true); const found = await onCheckUpdates(); setUpdateStatus(found ? 'UPDATE AVAILABLE' : 'UP TO DATE'); setCheckingUpdates(false); }} className="rounded-md border border-white/10 px-2.5 py-1.5 font-mono-code text-[9px] font-semibold tracking-wider text-zinc-300 hover:bg-white/[0.06] disabled:opacity-50">CHECK UPDATES</button></div>
+              {updateInfo && <span className="sr-only">v{updateInfo.version} available</span>}
+            </section>
             {/* Left Column: Appearance + Memory */}
             <div className="space-y-5">
               {/* APPEARANCE */}

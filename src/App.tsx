@@ -14,6 +14,8 @@ import { MediaView } from './views/MediaView';
 import { ConsoleView } from './views/ConsoleView';
 import { SettingsView } from './views/SettingsView';
 import { api, applyThemeAttributes } from './lib/tauri';
+import { checkForUpdate, installUpdate, restartApp } from './lib/updater';
+import type { UpdateInfo } from './lib/updater';
 import type {
   Account,
   BedrockStatus,
@@ -83,6 +85,28 @@ export function App() {
     comMojangPath: null,
   });
   const [edition, setEdition] = useState<EditionMode>('java');
+  const [availableUpdate, setAvailableUpdate] = useState<UpdateInfo | null>(null);
+  const [updateProgress, setUpdateProgress] = useState(0);
+  const [updating, setUpdating] = useState(false);
+  const [updateInstalled, setUpdateInstalled] = useState(false);
+
+  const checkUpdate = useCallback(async () => {
+    const result = await checkForUpdate();
+    setAvailableUpdate(result);
+    return result;
+  }, []);
+
+  const installAvailableUpdate = useCallback(async () => {
+    setUpdating(true);
+    try {
+      const installed = await installUpdate(({ downloaded, total }) => {
+        setUpdateProgress(total ? Math.min(100, Math.round(downloaded / total * 100)) : 0);
+      });
+      setUpdateInstalled(installed);
+    } catch {
+      setUpdating(false);
+    }
+  }, []);
 
   const notify = useCallback((message: string, type: 'info' | 'error' = 'info') => {
     const id = Date.now() + Math.random();
@@ -109,6 +133,8 @@ export function App() {
   useEffect(() => {
     applyThemeAttributes(settings.colorTheme, settings.uiStyle);
   }, [settings.colorTheme, settings.uiStyle]);
+
+  useEffect(() => { checkUpdate().catch(() => {}); }, [checkUpdate]);
 
   useEffect(() => {
     refreshInstances().catch(() => {});
@@ -193,7 +219,7 @@ export function App() {
       active = false;
       unsubs.forEach((fn) => fn());
     };
-  }, [refreshInstances, refreshAccounts, notify]);
+  }, [refreshInstances, refreshAccounts, notify, checkUpdate]);
 
   const selectedInstance = useMemo(
     () => instances.find((i) => i.id === selectedId) ?? instances[0] ?? null,
@@ -357,7 +383,7 @@ export function App() {
 
       {/* Main Column */}
       <div className="relative z-10 flex min-w-0 flex-1 flex-col overflow-hidden">
-        <TitleBar />
+        <TitleBar update={availableUpdate} updating={updating} progress={updateProgress} installed={updateInstalled} onInstall={installAvailableUpdate} onRestart={() => restartApp()} />
 
         <main className="min-h-0 flex-1 overflow-hidden">
           {activeTab === 'home' && (
@@ -462,6 +488,8 @@ export function App() {
               }}
               onSaveSettings={handleSaveSettings}
               onNotify={notify}
+              updateInfo={availableUpdate}
+              onCheckUpdates={checkUpdate}
             />
           )}
         </main>
