@@ -1,0 +1,70 @@
+[
+  {
+    "id": "loser-pvp-1-8-9",
+    "name": "Loser PvP 1.8.9",
+    "tag": "Classic PvP",
+    "mc_version": "1.8.9",
+    "loader": "ornithe",
+    "recommended_ram_mb": 2048,
+    "mods": [
+      { "slug": "argentum", "required": true },
+      { "slug": "axolotlclient", "required": true }
+    ]
+  },
+  {
+    "id": "loser-modern-pvp",
+    "name": "Loser Modern PvP",
+    "tag": "Modern PvP",
+    "mc_version": "1.21.11",
+    "loader": "fabric",
+    "recommended_ram_mb": 3072,
+    "mods": [
+      { "slug": "fabric-api", "required": true },
+      { "slug": "sodium", "required": true },
+      { "slug": "lithium", "required": true },
+      { "slug": "ferrite-core", "required": true },
+      { "slug": "immediatelyfast", "required": false },
+      { "slug": "entityculling", "required": false },
+      { "slug": "sodium-extra", "required": false },
+      { "slug": "axolotlclient", "required": false }
+    ]
+  },
+  {
+    "id": "loser-smp-plus",
+    "name": "Loser SMP+",
+    "tag": "Friends SMP",
+    "mc_version": "26.4.1",
+    "loader": "fabric",
+    "recommended_ram_mb": 4096,
+    "mods": [
+      { "slug": "fabric-api", "required": true },
+      { "slug": "sodium", "required": true },
+      { "slug": "lithium", "required": true },
+      { "slug": "ferrite-core", "required": true },
+      { "slug": "iris", "required": true },
+      { "slug": "simple-voice-chat", "required": true },
+      { "slug": "sodium-extra", "required": false },
+      { "slug": "reeses-sodium-options", "required": false },
+      { "slug": "immediatelyfast", "required": false },
+      { "slug": "dynamic-fps", "required": false },
+      { "slug": "e4mc", "required": false }
+    ]
+  },
+  {
+    "id": "loser-lite",
+    "name": "Loser Lite",
+    "tag": "Max FPS",
+    "mc_version": "26.4.1",
+    "loader": "fabric",
+    "recommended_ram_mb": 2048,
+    "mods": [
+      { "slug": "fabric-api", "required": true },
+      { "slug": "sodium", "required": true },
+      { "slug": "lithium", "required": true },
+      { "slug": "ferrite-core", "required": true },
+      { "slug": "sodium-extra", "required": false },
+      { "slug": "immediatelyfast", "required": false },
+      { "slug": "dynamic-fps", "required": false }
+    ]
+  }
+]

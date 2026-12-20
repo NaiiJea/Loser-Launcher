@@ -1,0 +1,43 @@
+# Dependencies
+node_modules/
+.pnp/
+.pnp.js
+
+# Build outputs
+dist/
+dist-ssr/
+src-tauri/target/
+src-tauri/gen/schemas/
+target/
+*.AppImage
+*.msi
+*.exe
+*.dmg
+*.deb
+*.rpm
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+*.local
+
+# Logs & OS junk
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.DS_Store
+Thumbs.db
+
+# Local test game data
+.loser-launcher-data/
+test-data/
+run/
+.minecraft/
+
+# IDE
+.vscode/*
+!.vscode/extensions.json
+.idea/

@@ -1,0 +1,433 @@
+import { useEffect, useMemo, useState } from 'react';
+import { X, Search, Loader2 } from 'lucide-react';
+import { api } from '../lib/tauri';
+import type {
+  CreateInstanceRequest,
+  FabricLoaderVersion,
+  Instance,
+  LauncherSettings,
+  MinecraftVersionInfo,
+  ModLoaderKind,
+  UpdateInstanceRequest,
+} from '../types/launcher';
+
+interface InstanceModalProps {
+  open: boolean;
+  editing: Instance | null;
+  defaults: LauncherSettings;
+  onClose: () => void;
+  onSave: (
+    payload: CreateInstanceRequest | UpdateInstanceRequest,
+    isEdit: boolean
+  ) => Promise<void>;
+}
+
+const LOADERS: Array<{ id: ModLoaderKind; label: string; enabled: boolean }> = [
+  { id: 'Vanilla', label: 'VANILLA', enabled: true },
+  { id: 'Fabric', label: 'FABRIC', enabled: true },
+  { id: 'Ornithe', label: 'ORNITHE', enabled: true },
+  { id: 'NeoForge', label: 'NEOFORGE', enabled: false },
+  { id: 'Forge', label: 'FORGE', enabled: false },
+];
+
+const JVM_PRESETS = [
+  {
+    label: 'G1GC',
+    args: '-XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=200 -XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC',
+  },
+  {
+    label: 'ZGC',
+    args: '-XX:+UseZGC -XX:+ZGenerational -XX:+DisableExplicitGC',
+  },
+  {
+    label: '1.8.9',
+    args: '-XX:+UseG1GC -Dsun.rmi.dgc.server.gcInterval=2147483646 -XX:+UnlockExperimentalVMOptions',
+  },
+];
+
+function formatGb(mb: number): string {
+  const gb = mb / 1024;
+  return Number.isInteger(gb) ? `${gb} GB` : `${gb.toFixed(1)} GB`;
+}
+
+export function InstanceModal({
+  open,
+  editing,
+  defaults,
+  onClose,
+  onSave,
+}: InstanceModalProps) {
+  const [name, setName] = useState('');
+  const [mcVersion, setMcVersion] = useState('1.21.4');
+  const [loader, setLoader] = useState<ModLoaderKind>('Vanilla');
+  const [loaderVersion, setLoaderVersion] = useState<string>('');
+  const [ramMinMb, setRamMinMb] = useState(2048);
+  const [ramMaxMb, setRamMaxMb] = useState(4096);
+  const [jvmArgs, setJvmArgs] = useState('');
+  const [width, setWidth] = useState('');
+  const [height, setHeight] = useState('');
+
+  const [versions, setVersions] = useState<MinecraftVersionInfo[]>([]);
+  const [loadingVersions, setLoadingVersions] = useState(false);
+  const [versionFilter, setVersionFilter] = useState<'release' | 'snapshot' | 'legacy'>('release');
+  const [versionQuery, setVersionQuery] = useState('');
+
+  const [fabricVersions, setFabricVersions] = useState<FabricLoaderVersion[]>([]);
+  const [loadingFabric, setLoadingFabric] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setError(null);
+    if (editing) {
+      setName(editing.name);
+      setMcVersion(editing.mcVersion);
+      setLoader(editing.loader);
+      setLoaderVersion(editing.loaderVersion ?? '');
+      setRamMinMb(editing.ramMinMb);
+      setRamMaxMb(editing.ramMaxMb);
+      setJvmArgs(editing.jvmArgs);
+      setWidth(editing.width ? String(editing.width) : '');
+      setHeight(editing.height ? String(editing.height) : '');
+    } else {
+      setName('');
+      setMcVersion('1.21.4');
+      setLoader('Fabric');
+      setLoaderVersion('');
+      setRamMinMb(defaults.defaultRamMinMb);
+      setRamMaxMb(defaults.defaultRamMaxMb);
+      setJvmArgs(defaults.defaultJvmArgs);
+      setWidth('1280');
+      setHeight('720');
+    }
+    setVersionQuery('');
+    setLoadingVersions(true);
+    api
+      .getMinecraftVersions()
+      .then((list) => setVersions(list))
+      .finally(() => setLoadingVersions(false));
+  }, [open, editing, defaults]);
+
+  useEffect(() => {
+    if (!open || loader !== 'Fabric' || !mcVersion) return;
+    setLoadingFabric(true);
+    api
+      .getFabricVersions(mcVersion)
+      .then((list) => {
+        setFabricVersions(list);
+        if (list.length > 0 && !list.some((v) => v.version === loaderVersion)) {
+          const stable = list.find((v) => v.stable) ?? list[0];
+          setLoaderVersion(stable.version);
+        }
+      })
+      .finally(() => setLoadingFabric(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, loader, mcVersion]);
+
+  const filteredVersions = useMemo(() => {
+    const q = versionQuery.trim().toLowerCase();
+    return versions
+      .filter((v) => {
+        if (versionFilter === 'release' && v.versionType !== 'release') return false;
+        if (versionFilter === 'snapshot' && v.versionType !== 'snapshot') return false;
+        if (
+          versionFilter === 'legacy' &&
+          v.versionType !== 'old_beta' &&
+          v.versionType !== 'old_alpha'
+        ) {
+          return false;
+        }
+        if (q && !v.id.toLowerCase().includes(q)) return false;
+        return true;
+      })
+      .slice(0, 60);
+  }, [versions, versionFilter, versionQuery]);
+
+  if (!open) return null;
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!name.trim()) {
+      setError('NAME REQUIRED');
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    try {
+      const common = {
+        name: name.trim(),
+        mcVersion,
+        loader,
+        loaderVersion: loader === 'Vanilla' ? null : loaderVersion || null,
+        ramMinMb,
+        ramMaxMb,
+        jvmArgs: jvmArgs.trim(),
+        width: width ? parseInt(width, 10) || null : null,
+        height: height ? parseInt(height, 10) || null : null,
+      };
+      if (editing) await onSave({ id: editing.id, ...common }, true);
+      else await onSave(common, false);
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+      role="dialog"
+      aria-modal="true"
+    >
+      <div className="glass-popover flex max-h-[88vh] w-full max-w-[580px] flex-col rounded-xl overflow-hidden">
+        <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-3.5">
+          <h2 className="font-display text-[13px] font-bold uppercase tracking-[0.14em] text-zinc-100">
+            {editing ? 'EDIT PROFILE' : 'NEW PROFILE'}
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-md p-1 text-zinc-400 hover:bg-white/[0.08] hover:text-zinc-100 cursor-pointer"
+            aria-label="Close"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
+          {error && (
+            <div className="rounded-lg border border-[#EF4444]/35 bg-[#EF4444]/10 px-3 py-2 font-mono-code text-[11px] uppercase text-red-300">
+              {error}
+            </div>
+          )}
+
+          <div>
+            <label className="block font-mono-code text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-400 mb-1.5">
+              NAME
+            </label>
+            <input
+              type="text"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="DAILY 1.21.4"
+              className="glass-input h-9 w-full rounded-lg px-3 text-[13px]"
+              autoFocus
+            />
+          </div>
+
+          <div>
+            <span className="block font-mono-code text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-400 mb-1.5">
+              LOADER
+            </span>
+            <div className="grid grid-cols-5 gap-1.5">
+              {LOADERS.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  disabled={!item.enabled}
+                  onClick={() => setLoader(item.id)}
+                  className={`h-8 rounded-lg border font-mono-code text-[10px] font-semibold tracking-wider transition-colors ${
+                    !item.enabled
+                      ? 'border-white/[0.04] text-zinc-600 cursor-not-allowed'
+                      : loader === item.id
+                        ? 'border-[var(--ll-accent)]/65 accent-tint-soft cursor-pointer'
+                        : 'border-white/[0.08] text-zinc-400 hover:text-zinc-100 cursor-pointer'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-mono-code text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-400">
+                VERSION • <span className="text-[var(--ll-accent)]">{mcVersion}</span>
+              </span>
+              <div className="flex items-center gap-0.5 rounded-md border border-white/[0.08] bg-black/40 p-0.5">
+                {(['release', 'snapshot', 'legacy'] as const).map((f) => (
+                  <button
+                    key={f}
+                    type="button"
+                    onClick={() => setVersionFilter(f)}
+                    className={`rounded px-2 py-0.5 font-mono-code text-[9.5px] font-semibold uppercase cursor-pointer ${
+                      versionFilter === f
+                        ? 'bg-white/[0.12] text-white'
+                        : 'text-zinc-500 hover:text-zinc-200'
+                    }`}
+                  >
+                    {f === 'release' ? 'REL' : f === 'snapshot' ? 'SNAP' : 'OLD'}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
+              <input
+                type="text"
+                value={versionQuery}
+                onChange={(e) => setVersionQuery(e.target.value)}
+                placeholder="1.8.9 / 1.21.4"
+                className="glass-input h-8 w-full rounded-lg pl-8 pr-3 font-mono-code text-[11px]"
+              />
+            </div>
+
+            <div className="max-h-[126px] overflow-y-auto rounded-lg border border-white/[0.08] bg-black/40 p-1">
+              {loadingVersions ? (
+                <div className="flex items-center justify-center py-5">
+                  <Loader2 className="h-4 w-4 animate-spin text-[var(--ll-accent)]" />
+                </div>
+              ) : (
+                <div className="grid grid-cols-3 sm:grid-cols-4 gap-1">
+                  {filteredVersions.map((v) => (
+                    <button
+                      key={v.id}
+                      type="button"
+                      onClick={() => setMcVersion(v.id)}
+                      className={`rounded px-2 py-1 font-mono-code text-[11px] truncate transition-colors cursor-pointer ${
+                        mcVersion === v.id
+                          ? 'accent-btn font-semibold'
+                          : 'text-zinc-300 hover:bg-white/[0.07]'
+                      }`}
+                    >
+                      {v.id}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {loader === 'Fabric' && (
+            <div>
+              <label className="block font-mono-code text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-400 mb-1.5">
+                FABRIC BUILD
+              </label>
+              <select
+                value={loaderVersion}
+                onChange={(e) => setLoaderVersion(e.target.value)}
+                disabled={loadingFabric}
+                className="glass-input h-8 w-full rounded-lg px-3 font-mono-code text-[11.5px]"
+              >
+                {fabricVersions.length === 0 && <option value="">LOADING</option>}
+                {fabricVersions.map((fv) => (
+                  <option key={fv.version} value={fv.version}>
+                    {fv.version}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <div className="flex items-center justify-between font-mono-code text-[10.5px] mb-1.5">
+                <span className="text-zinc-500">MIN RAM</span>
+                <span className="text-zinc-200">{formatGb(ramMinMb)}</span>
+              </div>
+              <input
+                type="range"
+                min={512}
+                max={16384}
+                step={256}
+                value={ramMinMb}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  setRamMinMb(v);
+                  if (v > ramMaxMb) setRamMaxMb(v);
+                }}
+                className="client-slider w-full"
+              />
+            </div>
+            <div>
+              <div className="flex items-center justify-between font-mono-code text-[10.5px] mb-1.5">
+                <span className="text-zinc-500">MAX RAM</span>
+                <span className="text-[var(--ll-accent)]">{formatGb(ramMaxMb)}</span>
+              </div>
+              <input
+                type="range"
+                min={512}
+                max={16384}
+                step={256}
+                value={ramMaxMb}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  setRamMaxMb(v);
+                  if (v < ramMinMb) setRamMinMb(v);
+                }}
+                className="client-slider w-full"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <input
+              type="number"
+              value={width}
+              onChange={(e) => setWidth(e.target.value)}
+              placeholder="WIDTH"
+              className="glass-input h-8 rounded-lg px-3 font-mono-code text-[11px]"
+            />
+            <input
+              type="number"
+              value={height}
+              onChange={(e) => setHeight(e.target.value)}
+              placeholder="HEIGHT"
+              className="glass-input h-8 rounded-lg px-3 font-mono-code text-[11px]"
+            />
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between mb-1.5">
+              <span className="font-mono-code text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-400">
+                JVM ARGS
+              </span>
+              <div className="flex items-center gap-1">
+                {JVM_PRESETS.map((p) => (
+                  <button
+                    key={p.label}
+                    type="button"
+                    onClick={() => setJvmArgs(p.args)}
+                    className="rounded border border-white/[0.08] px-1.5 py-0.5 font-mono-code text-[9.5px] text-zinc-400 hover:bg-white/[0.07] hover:text-zinc-100 cursor-pointer"
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <textarea
+              rows={2}
+              value={jvmArgs}
+              onChange={(e) => setJvmArgs(e.target.value)}
+              className="glass-input w-full rounded-lg px-3 py-2 font-mono-code text-[11px] resize-none"
+            />
+          </div>
+
+          <div className="flex items-center justify-end gap-2 border-t border-white/[0.08] pt-3">
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg border border-white/[0.1] px-4 py-2 font-mono-code text-[11px] font-semibold uppercase tracking-wider text-zinc-300 hover:bg-white/[0.06] cursor-pointer"
+            >
+              CANCEL
+            </button>
+            <button
+              id="save-instance-btn"
+              type="submit"
+              disabled={saving}
+              className="inline-flex items-center gap-1.5 rounded-lg accent-btn px-4 py-2 font-display text-[11.5px] font-bold uppercase tracking-[0.12em] disabled:opacity-60 cursor-pointer"
+            >
+              {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              SAVE
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}

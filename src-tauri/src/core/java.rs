@@ -1,0 +1,388 @@
+use std::collections::HashSet;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+
+use crate::core::events::{DownloadProgressEvent, ProgressSink};
+use crate::core::paths::AppPaths;
+use crate::error::{LauncherError, LauncherResult};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JavaInstallation {
+    pub path: String,
+    pub major_version: u32,
+    pub version_string: String,
+    pub vendor: String,
+    pub is_managed: bool,
+}
+
+/// Parse major version from `java -version` output (handles `1.8.0_432` -> 8 and `21.0.5` -> 21).
+pub fn parse_java_major_version(version_output: &str) -> Option<(u32, String)> {
+    for line in version_output.lines() {
+        if let Some(start) = line.find('"') {
+            let rest = &line[start + 1..];
+            if let Some(end) = rest.find('"') {
+                let raw = rest[..end].trim();
+                let first_seg = raw.split(['.', '_', '-', '+']).next()?;
+                let first_num: u32 = first_seg.parse().ok()?;
+                if first_num == 1 {
+                    let second_seg = raw.split(['.', '_', '-', '+']).nth(1)?;
+                    let major: u32 = second_seg.parse().ok()?;
+                    return Some((major, raw.to_string()));
+                }
+                return Some((first_num, raw.to_string()));
+            }
+        }
+    }
+    None
+}
+
+fn inspect_java_binary(bin: &Path, is_managed: bool) -> Option<JavaInstallation> {
+    if !bin.exists() || !bin.is_file() {
+        return None;
+    }
+    let output = Command::new(bin).arg("-version").output().ok()?;
+    let combined = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stderr),
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let (major_version, version_string) = parse_java_major_version(&combined)?;
+    let lower = combined.to_lowercase();
+    let vendor = if lower.contains("temurin") || lower.contains("adoptium") {
+        "Eclipse Adoptium"
+    } else if lower.contains("azul") || lower.contains("zulu") {
+        "Azul Zulu"
+    } else if lower.contains("graal") {
+        "GraalVM"
+    } else if lower.contains("corretto") {
+        "Amazon Corretto"
+    } else if lower.contains("openjdk") {
+        "OpenJDK"
+    } else {
+        "Java Runtime"
+    };
+
+    Some(JavaInstallation {
+        path: bin.to_string_lossy().to_string(),
+        major_version,
+        version_string,
+        vendor: vendor.to_string(),
+        is_managed,
+    })
+}
+
+fn java_exe_name() -> &'static str {
+    if cfg!(target_os = "windows") {
+        "java.exe"
+    } else {
+        "java"
+    }
+}
+
+fn find_java_bin_under(dir: &Path, max_depth: usize) -> Option<PathBuf> {
+    if max_depth == 0 || !dir.is_dir() {
+        return None;
+    }
+    let direct = dir.join("bin").join(java_exe_name());
+    if direct.is_file() {
+        return Some(direct);
+    }
+    let mac_home = dir.join("Contents").join("Home").join("bin").join(java_exe_name());
+    if mac_home.is_file() {
+        return Some(mac_home);
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return None;
+    };
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            if let Some(found) = find_java_bin_under(&p, max_depth - 1) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+pub fn detect_java_installations(paths: &AppPaths) -> Vec<JavaInstallation> {
+    let mut seen = HashSet::new();
+    let mut results = Vec::new();
+
+    let mut add_candidate = |bin: PathBuf, managed: bool| {
+        let canonical = std::fs::canonicalize(&bin).unwrap_or_else(|_| bin.clone());
+        if !seen.insert(canonical) {
+            return;
+        }
+        if let Some(info) = inspect_java_binary(&bin, managed) {
+            results.push(info);
+        }
+    };
+
+    // 1. Managed Adoptium runtimes
+    if let Ok(entries) = std::fs::read_dir(paths.runtimes_dir()) {
+        for entry in entries.flatten() {
+            if let Some(bin) = find_java_bin_under(&entry.path(), 4) {
+                add_candidate(bin, true);
+            }
+        }
+    }
+
+    // 2. JAVA_HOME
+    if let Ok(java_home) = std::env::var("JAVA_HOME") {
+        add_candidate(PathBuf::from(java_home).join("bin").join(java_exe_name()), false);
+    }
+
+    // 3. PATH
+    if let Ok(path_var) = std::env::var("PATH") {
+        let sep = if cfg!(target_os = "windows") { ';' } else { ':' };
+        for segment in path_var.split(sep) {
+            let candidate = PathBuf::from(segment).join(java_exe_name());
+            if candidate.is_file() {
+                add_candidate(candidate, false);
+            }
+        }
+    }
+
+    // 4. OS standard JVM folders
+    let standard_dirs: Vec<PathBuf> = if cfg!(target_os = "windows") {
+        vec![
+            PathBuf::from(r"C:\Program Files\Eclipse Adoptium"),
+            PathBuf::from(r"C:\Program Files\Java"),
+            PathBuf::from(r"C:\Program Files\Zulu"),
+        ]
+    } else if cfg!(target_os = "macos") {
+        vec![PathBuf::from("/Library/Java/JavaVirtualMachines")]
+    } else {
+        vec![
+            PathBuf::from("/usr/lib/jvm"),
+            PathBuf::from("/usr/local/lib/jvm"),
+        ]
+    };
+
+    for root in standard_dirs {
+        if let Ok(entries) = std::fs::read_dir(root) {
+            for entry in entries.flatten() {
+                if let Some(bin) = find_java_bin_under(&entry.path(), 4) {
+                    add_candidate(bin, false);
+                }
+            }
+        }
+    }
+
+    results.sort_by(|a, b| {
+        b.major_version
+            .cmp(&a.major_version)
+            .then_with(|| b.is_managed.cmp(&a.is_managed))
+    });
+    results
+}
+
+fn adoptium_os_and_arch() -> (&'static str, &'static str) {
+    let os = if cfg!(target_os = "windows") {
+        "windows"
+    } else if cfg!(target_os = "macos") {
+        "mac"
+    } else {
+        "linux"
+    };
+    let arch = if cfg!(target_arch = "aarch64") {
+        "aarch64"
+    } else {
+        "x64"
+    };
+    (os, arch)
+}
+
+pub async fn download_adoptium_jre(
+    client: &reqwest::Client,
+    paths: &AppPaths,
+    major_version: u32,
+    progress: &ProgressSink,
+) -> LauncherResult<JavaInstallation> {
+    let (os, arch) = adoptium_os_and_arch();
+    let api_url = format!(
+        "https://api.adoptium.net/v3/assets/latest/{major_version}/hotspot?architecture={arch}&image_type=jre&os={os}&vendor=eclipse"
+    );
+
+    progress(DownloadProgressEvent {
+        instance_id: "launcher".into(),
+        stage: format!("Resolving Adoptium Temurin JRE {major_version}"),
+        current: 0,
+        total: 1,
+        current_file: format!("temurin-{major_version}"),
+        bytes_downloaded: 0,
+        done: false,
+    });
+
+    let assets: Vec<Value> = client
+        .get(&api_url)
+        .header("User-Agent", "LoserLauncher/0.1.0")
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+
+    let package = assets
+        .first()
+        .and_then(|a| a.get("binary"))
+        .and_then(|b| b.get("package"))
+        .ok_or_else(|| {
+            LauncherError::Java(format!(
+                "No Adoptium Temurin JRE {major_version} binary found for {os}/{arch}"
+            ))
+        })?;
+
+    let dl_url = package
+        .get("link")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| LauncherError::Java("Adoptium response missing download link".into()))?;
+    let expected_sha256 = package.get("checksum").and_then(|v| v.as_str());
+    let file_name = package
+        .get("name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("temurin-jre.tar.gz");
+
+    progress(DownloadProgressEvent {
+        instance_id: "launcher".into(),
+        stage: format!("Downloading Temurin JRE {major_version}"),
+        current: 0,
+        total: 1,
+        current_file: file_name.to_string(),
+        bytes_downloaded: 0,
+        done: false,
+    });
+
+    let bytes = client
+        .get(dl_url)
+        .header("User-Agent", "LoserLauncher/0.1.0")
+        .send()
+        .await?
+        .error_for_status()?
+        .bytes()
+        .await?;
+
+    if let Some(expected) = expected_sha256 {
+        let mut hasher = Sha256::new();
+        hasher.update(&bytes);
+        let actual = hex::encode(hasher.finalize());
+        if !actual.eq_ignore_ascii_case(expected.trim()) {
+            return Err(LauncherError::ChecksumMismatch {
+                file: file_name.to_string(),
+                expected: expected.to_string(),
+                actual,
+            });
+        }
+    }
+
+    let target_dir = paths.runtimes_dir().join(format!("temurin-{major_version}"));
+    if target_dir.exists() {
+        std::fs::remove_dir_all(&target_dir)?;
+    }
+    std::fs::create_dir_all(&target_dir)?;
+
+    if file_name.ends_with(".zip") {
+        let cursor = std::io::Cursor::new(&bytes);
+        let mut archive = zip::ZipArchive::new(cursor)?;
+        for i in 0..archive.len() {
+            let mut entry = archive.by_index(i)?;
+            let Some(safe) = entry.enclosed_name().map(|p| p.to_path_buf()) else {
+                continue;
+            };
+            let out = target_dir.join(safe);
+            if entry.is_dir() {
+                std::fs::create_dir_all(&out)?;
+            } else {
+                if let Some(parent) = out.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                let mut buf = Vec::new();
+                entry.read_to_end(&mut buf)?;
+                std::fs::write(&out, buf)?;
+            }
+        }
+    } else {
+        let decoder = flate2::read::GzDecoder::new(std::io::Cursor::new(&bytes));
+        let mut archive = tar::Archive::new(decoder);
+        archive.unpack(&target_dir)?;
+    }
+
+    let java_bin = find_java_bin_under(&target_dir, 5).ok_or_else(|| {
+        LauncherError::Java(format!(
+            "Extracted Temurin JRE {major_version}, but could not locate Java binary"
+        ))
+    })?;
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(meta) = std::fs::metadata(&java_bin) {
+            let mut perms = meta.permissions();
+            perms.set_mode(perms.mode() | 0o111);
+            let _ = std::fs::set_permissions(&java_bin, perms);
+        }
+    }
+
+    progress(DownloadProgressEvent {
+        instance_id: "launcher".into(),
+        stage: format!("Temurin JRE {major_version} ready"),
+        current: 1,
+        total: 1,
+        current_file: file_name.to_string(),
+        bytes_downloaded: bytes.len() as u64,
+        done: true,
+    });
+
+    inspect_java_binary(&java_bin, true).ok_or_else(|| {
+        LauncherError::Java(format!(
+            "Downloaded Temurin JRE {major_version} failed version probe"
+        ))
+    })
+}
+
+pub async fn ensure_java_for_version(
+    client: &reqwest::Client,
+    paths: &AppPaths,
+    required_major: u32,
+    progress: &ProgressSink,
+) -> LauncherResult<JavaInstallation> {
+    let installed = detect_java_installations(paths);
+    // Exact match preferred (especially for legacy Java 8), otherwise newest compatible >= 17 for modern
+    if let Some(exact) = installed.iter().find(|j| j.major_version == required_major) {
+        return Ok(exact.clone());
+    }
+    if required_major >= 17 {
+        if let Some(newer) = installed.iter().find(|j| j.major_version >= required_major) {
+            return Ok(newer.clone());
+        }
+    }
+    download_adoptium_jre(client, paths, required_major, progress).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_legacy_and_modern_java_versions() {
+        let j8 = r#"openjdk version "1.8.0_432"
+OpenJDK Runtime Environment (Temurin)(build 1.8.0_432-b06)"#;
+        assert_eq!(parse_java_major_version(j8), Some((8, "1.8.0_432".into())));
+
+        let j17 = r#"openjdk version "17.0.13" 2024-10-15"#;
+        assert_eq!(parse_java_major_version(j17), Some((17, "17.0.13".into())));
+
+        let j21 = r#"openjdk version "21.0.5" 2024-10-15 LTS"#;
+        assert_eq!(parse_java_major_version(j21), Some((21, "21.0.5".into())));
+
+        let j25 = r#"openjdk version "25.0.1" 2025-10-21"#;
+        assert_eq!(parse_java_major_version(j25), Some((25, "25.0.1".into())));
+    }
+}
