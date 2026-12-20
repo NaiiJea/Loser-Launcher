@@ -287,6 +287,7 @@ impl ProcessManager {
         console_sink(event);
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn spawn_game(
         &self,
         java_path: &str,
@@ -670,7 +671,10 @@ mod tests {
     fn redacts_tokens_and_access_token_flags() {
         let secret = "eyJhbGciOiJSUzI1NiJ9.REAL_SECRET_JWT_PAYLOAD.sig".to_string();
         let line = format!("Debug dump: token={secret} ok");
-        assert_eq!(redact_secrets(&line, &[secret.clone()]), "Debug dump: token=[REDACTED] ok");
+        assert_eq!(
+            redact_secrets(&line, std::slice::from_ref(&secret)),
+            "Debug dump: token=[REDACTED] ok"
+        );
 
         let flag_line = "Args: --username Steve --accessToken super_secret_value --userType msa";
         assert_eq!(

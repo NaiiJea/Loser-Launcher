@@ -257,7 +257,7 @@ impl InstanceManager {
                 display_name,
             });
         }
-        mods.sort_by(|a, b| a.file_name.to_lowercase().cmp(&b.file_name.to_lowercase()));
+        mods.sort_by_key(|a| a.file_name.to_lowercase());
         Ok(mods)
     }
 
@@ -343,7 +343,7 @@ impl InstanceManager {
                 size_bytes,
             });
         }
-        items.sort_by(|a, b| a.file_name.to_lowercase().cmp(&b.file_name.to_lowercase()));
+        items.sort_by_key(|a| a.file_name.to_lowercase());
         Ok(items)
     }
 

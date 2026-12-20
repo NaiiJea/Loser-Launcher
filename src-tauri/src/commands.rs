@@ -353,6 +353,7 @@ pub async fn download_java_runtime(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn search_modrinth_mods(
     state: State<'_, AppState>,
     query: String,

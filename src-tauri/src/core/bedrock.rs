@@ -66,7 +66,7 @@ pub fn launch_bedrock() -> LauncherResult<()> {
         std::process::Command::new("cmd")
             .args(["/C", "start", "", "minecraft://"])
             .spawn()?;
-        return Ok(());
+        Ok(())
     }
     #[cfg(not(target_os = "windows"))]
     {
@@ -87,7 +87,7 @@ pub fn launch_bedrock_server(name: String, ip: String, port: u16) -> LauncherRes
         std::process::Command::new("cmd")
             .args(["/C", "start", "", &uri])
             .spawn()?;
-        return Ok(());
+        Ok(())
     }
     #[cfg(not(target_os = "windows"))]
     {
@@ -107,7 +107,7 @@ pub fn open_bedrock_folder() -> LauncherResult<()> {
     #[cfg(target_os = "windows")]
     {
         std::process::Command::new("explorer").arg(path_str).spawn()?;
-        return Ok(());
+        Ok(())
     }
     #[cfg(not(target_os = "windows"))]
     {
