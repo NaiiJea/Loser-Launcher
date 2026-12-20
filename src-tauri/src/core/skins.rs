@@ -63,7 +63,7 @@ pub fn list_skins_in_dir(paths: &AppPaths) -> LauncherResult<Vec<SavedSkin>> {
             modified_secs,
         });
     }
-    items.sort_by(|a, b| b.modified_secs.cmp(&a.modified_secs));
+    items.sort_by_key(|item| std::cmp::Reverse(item.modified_secs));
     Ok(items)
 }
 
