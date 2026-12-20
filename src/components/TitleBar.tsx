@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { getVersion } from '@tauri-apps/api/app';
 import {
   Minus,
   Square,
@@ -45,7 +46,12 @@ export function TitleBar({
   onOpenMsLogin,
 }: TitleBarProps) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [appVersion, setAppVersion] = useState<string | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    getVersion().then(setAppVersion).catch(() => {});
+  }, []);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -79,12 +85,14 @@ export function TitleBar({
         >
           LOSER LAUNCHER
         </span>
-        <span
-          data-tauri-drag-region
-          className="rounded border border-white/[0.08] bg-white/[0.04] px-1.5 py-[1px] font-mono-code text-[9.5px] font-medium tracking-wider text-zinc-400"
-        >
-          v0.2.0
-        </span>
+        {appVersion && (
+          <span
+            data-tauri-drag-region
+            className="rounded border border-white/[0.08] bg-white/[0.04] px-1.5 py-[1px] font-mono-code text-[9.5px] font-medium tracking-wider text-zinc-400"
+          >
+            v{appVersion}
+          </span>
+        )}
       </div>
 
       {/* Center: Misty-style live activity capsule (only during download/run) */}
