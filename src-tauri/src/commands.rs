@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use chrono::Local;
 use tauri::{AppHandle, Emitter, State};
+use tauri_plugin_opener::OpenerExt;
 
 use crate::core::auth::AccountManager;
 use crate::core::downloader::{
@@ -18,7 +19,7 @@ use crate::core::instances::{
 };
 use crate::core::java::{
     detect_java_installations as detect_java_sys, download_adoptium_jre, ensure_java_for_version,
-    JavaInstallation,
+    inspect_java_binary, JavaInstallation,
 };
 use crate::core::launcher::{redact_secrets, ProcessManager};
 use crate::core::loaders::{get_loader, LoaderVersionInfo, ModLoaderKind};
@@ -77,34 +78,31 @@ fn state_sink(app: AppHandle) -> StateSink {
     })
 }
 
-fn open_dir_os(dir: &Path) -> LauncherResult<()> {
+fn open_dir_os(app: &AppHandle, dir: &Path, allowed_root: &Path) -> LauncherResult<()> {
     if !dir.exists() {
         std::fs::create_dir_all(dir)?;
     }
-    #[cfg(target_os = "windows")]
-    {
-        std::process::Command::new("explorer").arg(dir).spawn()?;
+    if !allowed_root.exists() {
+        std::fs::create_dir_all(allowed_root)?;
     }
-    #[cfg(target_os = "macos")]
-    {
-        std::process::Command::new("open").arg(dir).spawn()?;
+    let canonical_dir = std::fs::canonicalize(dir)?;
+    let canonical_root = std::fs::canonicalize(allowed_root)?;
+    if !canonical_dir.starts_with(&canonical_root) {
+        return Err(LauncherError::InvalidInput(
+            "Directory is outside the allowed instances folder.".into(),
+        ));
     }
-    #[cfg(target_os = "linux")]
-    {
-        std::process::Command::new("xdg-open").arg(dir).spawn()?;
-    }
+    app.opener()
+        .open_path(canonical_dir.to_string_lossy(), None::<&str>)
+        .map_err(|e| LauncherError::Process(format!("Failed to open directory: {e}")))?;
     Ok(())
 }
 
-fn validate_external_https_url(url: &str) -> LauncherResult<&str> {
+fn validate_external_https_url(url: &str) -> LauncherResult<String> {
     let trimmed = url.trim();
-    if !trimmed.starts_with("https://") {
-        return Err(LauncherError::InvalidInput(
-            "Only https:// URLs may be opened in the browser.".into(),
-        ));
-    }
     if trimmed.chars().any(|c| {
         c.is_whitespace()
+            || c.is_control()
             || matches!(
                 c,
                 '"' | '\'' | '&' | '|' | '<' | '>' | '^' | '%' | '\r' | '\n' | '\0'
@@ -114,7 +112,24 @@ fn validate_external_https_url(url: &str) -> LauncherResult<&str> {
             "URL contains unsupported characters.".into(),
         ));
     }
-    Ok(trimmed)
+    let parsed = reqwest::Url::parse(trimmed)
+        .map_err(|_| LauncherError::InvalidInput("Invalid external URL.".into()))?;
+    if parsed.scheme() != "https" {
+        return Err(LauncherError::InvalidInput(
+            "Only https:// URLs may be opened in the browser.".into(),
+        ));
+    }
+    if parsed.host_str().is_none() {
+        return Err(LauncherError::InvalidInput(
+            "External URL must include a valid host.".into(),
+        ));
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(LauncherError::InvalidInput(
+            "External URL must not contain embedded credentials.".into(),
+        ));
+    }
+    Ok(parsed.to_string())
 }
 
 #[tauri::command]
@@ -154,32 +169,21 @@ pub async fn delete_instance(state: State<'_, AppState>, instance_id: String) ->
 }
 
 #[tauri::command]
-pub fn open_instance_folder(state: State<'_, AppState>, instance_id: String) -> LauncherResult<()> {
+pub fn open_instance_folder(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    instance_id: String,
+) -> LauncherResult<()> {
     let inst = state.instances.get(&instance_id)?;
-    open_dir_os(Path::new(&inst.game_dir))
+    open_dir_os(&app, Path::new(&inst.game_dir), &state.paths.instances_root())
 }
 
 #[tauri::command]
-pub fn open_external_url(url: String) -> LauncherResult<()> {
-    let trimmed = validate_external_https_url(&url)?;
-
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        std::process::Command::new("rundll32")
-            .args(["url.dll,FileProtocolHandler", trimmed])
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn()?;
-    }
-    #[cfg(target_os = "macos")]
-    {
-        std::process::Command::new("open").arg(trimmed).spawn()?;
-    }
-    #[cfg(target_os = "linux")]
-    {
-        std::process::Command::new("xdg-open").arg(trimmed).spawn()?;
-    }
+pub fn open_external_url(app: AppHandle, url: String) -> LauncherResult<()> {
+    let validated = validate_external_https_url(&url)?;
+    app.opener()
+        .open_url(validated, None::<&str>)
+        .map_err(|e| LauncherError::Process(format!("Failed to open URL: {e}")))?;
     Ok(())
 }
 
@@ -260,12 +264,18 @@ pub async fn launch_instance(
 
         let java_path = match settings.java_path_override.as_deref() {
             Some(custom_path) => {
-                if !Path::new(custom_path).is_file() {
-                    return Err(LauncherError::Java(format!(
+                let candidate = Path::new(custom_path);
+                let canonical = std::fs::canonicalize(candidate).map_err(|_| {
+                    LauncherError::Java(format!(
                         "Configured Java executable not found: {custom_path}"
+                    ))
+                })?;
+                if !canonical.is_file() || inspect_java_binary(&canonical, false).is_none() {
+                    return Err(LauncherError::Java(format!(
+                        "Configured path is not a valid Java executable: {custom_path}"
                     )));
                 }
-                custom_path.to_string()
+                canonical.to_string_lossy().to_string()
             }
             None => {
                 let java = ensure_java_for_version(
@@ -484,6 +494,10 @@ mod tests {
     fn validates_external_https_urls() {
         assert!(validate_external_https_url("https://www.microsoft.com/link").is_ok());
         assert!(validate_external_https_url("http://example.com").is_err());
+        assert!(validate_external_https_url("file:///etc/passwd").is_err());
+        assert!(validate_external_https_url("javascript:alert(1)").is_err());
+        assert!(validate_external_https_url("https://").is_err());
+        assert!(validate_external_https_url("https://user:pass@example.com").is_err());
         assert!(validate_external_https_url("https://example.com & calc").is_err());
         assert!(validate_external_https_url("https://example.com/\"foo").is_err());
     }
