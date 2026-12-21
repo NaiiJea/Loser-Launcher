@@ -8,7 +8,11 @@ use crate::core::instances::{validate_safe_filename, InstalledMod};
 use crate::error::{LauncherError, LauncherResult};
 
 const MODRINTH_API_BASE: &str = "https://api.modrinth.com/v2";
-const USER_AGENT: &str = "LoserLauncher/0.1.0 (https://github.com/NaiiJea/Loser-Launcher)";
+const USER_AGENT: &str = concat!(
+    "LoserLauncher/",
+    env!("CARGO_PKG_VERSION"),
+    " (https://github.com/NaiiJea/Loser-Launcher)"
+);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -31,6 +35,16 @@ pub struct ModrinthSearchResponse {
     pub total_hits: u64,
     pub offset: u64,
     pub limit: u64,
+}
+
+pub fn sanitize_sort(sort: &str) -> &'static str {
+    match sort.trim().to_lowercase().as_str() {
+        "downloads" => "downloads",
+        "follows" => "follows",
+        "newest" => "newest",
+        "updated" => "updated",
+        _ => "relevance",
+    }
 }
 
 pub fn build_search_facets(mc_version: &str, loader: &str, category: Option<&str>) -> String {
@@ -60,13 +74,14 @@ pub async fn search_mods(
     offset: u64,
 ) -> LauncherResult<ModrinthSearchResponse> {
     let facets = build_search_facets(mc_version, loader, category);
+    let safe_sort = sanitize_sort(sort);
     let data: Value = client
         .get(format!("{MODRINTH_API_BASE}/search"))
         .header("User-Agent", USER_AGENT)
         .query(&[
             ("query", query),
             ("facets", facets.as_str()),
-            ("index", sort),
+            ("index", safe_sort),
             ("limit", &limit.clamp(1, 50).to_string()),
             ("offset", &offset.to_string()),
         ])
@@ -148,7 +163,13 @@ pub async fn install_mod_to_instance(
         url = url.query(&[("loaders", serde_json::to_string(&vec![loader_lower])?)]);
     }
 
-    let versions: Vec<Value> = url.send().await?.error_for_status()?.json().await?;
+    let res = url.send().await?;
+    if res.status() == reqwest::StatusCode::NOT_FOUND {
+        return Err(LauncherError::NotFound(format!(
+            "Modrinth project '{project_id}' was not found"
+        )));
+    }
+    let versions: Vec<Value> = res.error_for_status()?.json().await?;
     let selected = versions.first().ok_or_else(|| {
         LauncherError::NotFound(format!(
             "No compatible version of '{project_id}' found for Minecraft {mc_version} ({loader})"
@@ -163,7 +184,9 @@ pub async fn install_mod_to_instance(
         .iter()
         .find(|f| f.get("primary").and_then(|p| p.as_bool()).unwrap_or(false))
         .or_else(|| files.first())
-        .ok_or_else(|| LauncherError::NotFound("Modrinth version has no downloadable files".into()))?;
+        .ok_or_else(|| {
+            LauncherError::NotFound("Modrinth version has no downloadable files".into())
+        })?;
 
     let dl_url = primary
         .get("url")
@@ -180,7 +203,7 @@ pub async fn install_mod_to_instance(
         .and_then(|v| v.as_str());
 
     let mods_dir = game_dir.join("mods");
-    std::fs::create_dir_all(&mods_dir)?;
+    tokio::fs::create_dir_all(&mods_dir).await?;
     let dest = mods_dir.join(file_name);
     let size_bytes = download_file_verified(client, dl_url, &dest, sha1).await?;
 
@@ -209,5 +232,12 @@ mod tests {
         let vanilla = build_search_facets("1.8.9", "Vanilla", None);
         let parsed_v: Vec<Vec<String>> = serde_json::from_str(&vanilla).unwrap();
         assert_eq!(parsed_v.len(), 2);
+    }
+
+    #[test]
+    fn sanitizes_modrinth_sort_values() {
+        assert_eq!(sanitize_sort("downloads"), "downloads");
+        assert_eq!(sanitize_sort("UPDATED"), "updated");
+        assert_eq!(sanitize_sort("bogus"), "relevance");
     }
 }

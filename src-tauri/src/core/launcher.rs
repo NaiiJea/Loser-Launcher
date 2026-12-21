@@ -15,6 +15,8 @@ use crate::core::events::{
 use crate::core::instances::Instance;
 use crate::error::{LauncherError, LauncherResult};
 
+const LAUNCHER_VERSION: &str = env!("CARGO_PKG_VERSION");
+
 pub fn classpath_separator() -> &'static str {
     if cfg!(target_os = "windows") {
         ";"
@@ -37,8 +39,75 @@ fn substitute_vars(template: &str, vars: &HashMap<&str, String>) -> String {
     out
 }
 
-/// Redact sensitive secrets (e.g. Minecraft/Microsoft access tokens) and any
-/// echoed `--accessToken <val>` flags from log lines before storing or streaming them.
+fn redact_flag_values(input: &str, flag: &str) -> String {
+    let mut out = input.to_string();
+    let mut search_from = 0usize;
+    while let Some(rel) = out[search_from..].find(flag) {
+        let idx = search_from + rel;
+        let after_flag = idx + flag.len();
+        if after_flag >= out.len() {
+            break;
+        }
+        let rest = &out[after_flag..];
+        let val_offset = if rest.starts_with('=') {
+            1
+        } else {
+            let ws_len = rest.len() - rest.trim_start().len();
+            if ws_len == 0 {
+                search_from = after_flag;
+                continue;
+            }
+            ws_len
+        };
+        let val_start = after_flag + val_offset;
+        if val_start >= out.len() {
+            break;
+        }
+        let val_rest = &out[val_start..];
+        let val_len = val_rest
+            .find(|c: char| c.is_whitespace() || c == '"' || c == '\'' || c == ',')
+            .unwrap_or(val_rest.len());
+        if val_len > 0 && &out[val_start..val_start + val_len] != "[REDACTED]" {
+            out.replace_range(val_start..val_start + val_len, "[REDACTED]");
+            search_from = val_start + "[REDACTED]".len();
+        } else {
+            search_from = val_start + val_len;
+        }
+    }
+    out
+}
+
+fn redact_bearer_tokens(input: &str) -> String {
+    let mut out = input.to_string();
+    let mut search_from = 0usize;
+    loop {
+        let lower = out[search_from..].to_ascii_lowercase();
+        let Some(rel) = lower.find("bearer ") else {
+            break;
+        };
+        let after = search_from + rel + "bearer ".len();
+        let rest = &out[after..];
+        let ws_len = rest.len() - rest.trim_start().len();
+        let val_start = after + ws_len;
+        if val_start >= out.len() {
+            break;
+        }
+        let val_rest = &out[val_start..];
+        let val_len = val_rest
+            .find(|c: char| c.is_whitespace() || c == '"' || c == '\'' || c == ',')
+            .unwrap_or(val_rest.len());
+        if val_len > 0 && &out[val_start..val_start + val_len] != "[REDACTED]" {
+            out.replace_range(val_start..val_start + val_len, "[REDACTED]");
+            search_from = val_start + "[REDACTED]".len();
+        } else {
+            search_from = val_start + val_len;
+        }
+    }
+    out
+}
+
+/// Redact sensitive secrets (access tokens, `--accessToken`, and `Bearer` headers)
+/// from log lines before storing or streaming them.
 pub fn redact_secrets(line: &str, secrets: &[String]) -> String {
     let mut out = line.to_string();
     for secret in secrets {
@@ -46,62 +115,18 @@ pub fn redact_secrets(line: &str, secrets: &[String]) -> String {
             out = out.replace(secret.as_str(), "[REDACTED]");
         }
     }
-
-    // Defensively scrub "--accessToken <value>" if ever printed by a mod or JVM crash dump.
-    if let Some(idx) = out.find("--accessToken") {
-        let after_flag = idx + "--accessToken".len();
-        let rest = &out[after_flag..];
-        let ws_len = rest.len() - rest.trim_start().len();
-        if ws_len > 0 {
-            let val_start = after_flag + ws_len;
-            let val_rest = &out[val_start..];
-            let val_len = val_rest
-                .find(|c: char| c.is_whitespace())
-                .unwrap_or(val_rest.len());
-            if val_len > 0 && &out[val_start..val_start + val_len] != "[REDACTED]" {
-                out.replace_range(val_start..val_start + val_len, "[REDACTED]");
-            }
-        }
-    }
-
+    out = redact_flag_values(&out, "--accessToken");
+    out = redact_bearer_tokens(&out);
     out
 }
 
-/// Returns true for Minecraft 1.20+ (and 26.x+) which support `--quickPlayMultiplayer`.
-pub fn is_quick_play_version(mc_version: &str) -> bool {
-    let mut parts = mc_version.split('.');
-    let major: u32 = parts.next().and_then(|s| s.parse().ok()).unwrap_or(0);
-    let minor: u32 = parts.next().and_then(|s| s.parse().ok()).unwrap_or(0);
-    if major >= 2 {
-        return true;
-    }
-    major == 1 && minor >= 20
-}
-
-/// Parse `host[:port]` into `(host, port)`, defaulting port to `25565`.
-pub fn parse_server_host_port(addr: &str) -> Option<(String, u16)> {
-    let trimmed = addr.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    if let Some((host, port_str)) = trimmed.rsplit_once(':') {
-        if !host.is_empty() && !host.contains(':') {
-            if let Ok(port) = port_str.parse::<u16>() {
-                return Some((host.to_string(), port));
-            }
-        }
-    }
-    Some((trimmed.to_string(), 25565))
-}
-
 /// Pure testable function that builds the full JVM + Minecraft command-line argument vector
-/// for both legacy (1.8.9) and modern (1.13–2026) version manifests, with optional server quick-join.
+/// for both legacy (1.8.9) and modern (1.13–2026) version manifests.
 pub fn build_command_args(
     instance: &Instance,
     bundle: &ResolvedLaunchBundle,
     session: &AuthenticatedSession,
     cp_separator: &str,
-    quick_join_server: Option<&str>,
 ) -> LaunchCommandParts {
     let cp_joined = bundle
         .classpath
@@ -134,7 +159,7 @@ pub fn build_command_args(
     vars.insert("version_type", "release".to_string());
     vars.insert("natives_directory", natives_str.clone());
     vars.insert("launcher_name", "LoserLauncher".to_string());
-    vars.insert("launcher_version", "0.1.0".to_string());
+    vars.insert("launcher_version", LAUNCHER_VERSION.to_string());
     vars.insert("classpath", cp_joined.clone());
     vars.insert("classpath_separator", cp_separator.to_string());
     vars.insert("clientid", "0".to_string());
@@ -169,7 +194,7 @@ pub fn build_command_args(
     } else {
         args.push(format!("-Djava.library.path={natives_str}"));
         args.push("-Dminecraft.launcher.brand=LoserLauncher".to_string());
-        args.push("-Dminecraft.launcher.version=0.1.0".to_string());
+        args.push(format!("-Dminecraft.launcher.version={LAUNCHER_VERSION}"));
         args.push("-cp".to_string());
         args.push(cp_joined);
     }
@@ -195,19 +220,6 @@ pub fn build_command_args(
             args.push(w.to_string());
             args.push("--height".to_string());
             args.push(h.to_string());
-        }
-    }
-
-    // 6. Optional 1-click Server Quick-Join
-    if let Some(raw_server) = quick_join_server.map(|s| s.trim()).filter(|s| !s.is_empty()) {
-        if is_quick_play_version(&bundle.version_id) {
-            args.push("--quickPlayMultiplayer".to_string());
-            args.push(raw_server.to_string());
-        } else if let Some((host, port)) = parse_server_host_port(raw_server) {
-            args.push("--server".to_string());
-            args.push(host);
-            args.push("--port".to_string());
-            args.push(port.to_string());
         }
     }
 
@@ -275,6 +287,39 @@ impl ProcessManager {
         state_sink(next);
     }
 
+    /// Atomically reserve the launcher slot before downloading/spawning so
+    /// double-clicks or parallel launch calls cannot race.
+    pub async fn try_begin_launch(
+        &self,
+        instance_id: String,
+        message: String,
+        state_sink: &StateSink,
+    ) -> LauncherResult<()> {
+        if self.child.lock().await.is_some() {
+            return Err(LauncherError::Process(
+                "A Minecraft process is already running".into(),
+            ));
+        }
+        let next = {
+            let mut st = self.state.lock().await;
+            if matches!(st.state, LaunchStateKind::Downloading | LaunchStateKind::Running) {
+                return Err(LauncherError::Process(
+                    "Another launch is already in progress".into(),
+                ));
+            }
+            let next = LaunchState {
+                state: LaunchStateKind::Downloading,
+                instance_id: Some(instance_id),
+                message: Some(message),
+                exit_code: None,
+            };
+            *st = next.clone();
+            next
+        };
+        state_sink(next);
+        Ok(())
+    }
+
     pub async fn push_log(&self, event: ConsoleLogEvent, console_sink: &ConsoleSink) {
         {
             let mut hist = self.console_history.lock().await;
@@ -294,7 +339,6 @@ impl ProcessManager {
         instance: &Instance,
         bundle: &ResolvedLaunchBundle,
         session: &AuthenticatedSession,
-        quick_join_server: Option<&str>,
         console_sink: ConsoleSink,
         state_sink: StateSink,
         on_exit: Arc<dyn Fn() + Send + Sync>,
@@ -305,13 +349,7 @@ impl ProcessManager {
             ));
         }
 
-        let cmd_parts = build_command_args(
-            instance,
-            bundle,
-            session,
-            classpath_separator(),
-            quick_join_server,
-        );
+        let cmd_parts = build_command_args(instance, bundle, session, classpath_separator());
 
         // Secrets to automatically redact from ALL streamed stdout/stderr/launcher logs.
         let mut secret_list = Vec::new();
@@ -396,7 +434,8 @@ impl ProcessManager {
                     let mut h = history.lock().await;
                     h.push(ev.clone());
                     if h.len() > 2000 {
-                        h.remove(0);
+                        let overflow = h.len() - 2000;
+                        h.drain(0..overflow);
                     }
                     drop(h);
                     sink(ev);
@@ -424,7 +463,8 @@ impl ProcessManager {
                     let mut h = history.lock().await;
                     h.push(ev.clone());
                     if h.len() > 2000 {
-                        h.remove(0);
+                        let overflow = h.len() - 2000;
+                        h.drain(0..overflow);
                     }
                     drop(h);
                     sink(ev);
@@ -441,55 +481,84 @@ impl ProcessManager {
         tokio::spawn(async move {
             loop {
                 tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-                let status_opt = {
+                let wait_outcome = {
                     let mut guard = child_arc.lock().await;
                     match guard.as_mut() {
                         Some(c) => match c.try_wait() {
                             Ok(Some(status)) => {
                                 *guard = None;
-                                Some(status)
+                                Some(Ok(status))
                             }
                             Ok(None) => None,
-                            Err(_) => {
+                            Err(err) => {
                                 *guard = None;
-                                None
+                                Some(Err(err))
                             }
                         },
                         None => return,
                     }
                 };
 
-                if let Some(status) = status_opt {
-                    let code = status.code();
-                    let crashed = !status.success();
-                    let next_state = LaunchState {
-                        state: if crashed {
-                            LaunchStateKind::Crashed
-                        } else {
-                            LaunchStateKind::Idle
-                        },
-                        instance_id: if crashed { Some(inst_id.clone()) } else { None },
-                        message: Some(if crashed {
-                            format!("{inst_name} crashed (exit code {:?})", code)
-                        } else {
-                            format!("{inst_name} exited cleanly")
-                        }),
-                        exit_code: code,
+                if let Some(outcome) = wait_outcome {
+                    let (next_state, ev) = match outcome {
+                        Ok(status) => {
+                            let code = status.code();
+                            let crashed = !status.success();
+                            let st = LaunchState {
+                                state: if crashed {
+                                    LaunchStateKind::Crashed
+                                } else {
+                                    LaunchStateKind::Idle
+                                },
+                                instance_id: if crashed { Some(inst_id.clone()) } else { None },
+                                message: Some(if crashed {
+                                    format!("{inst_name} crashed (exit code {code:?})")
+                                } else {
+                                    format!("{inst_name} exited cleanly")
+                                }),
+                                exit_code: code,
+                            };
+                            let log = ConsoleLogEvent {
+                                instance_id: inst_id.clone(),
+                                stream: "launcher".into(),
+                                level: if crashed {
+                                    LogLevel::ERROR
+                                } else {
+                                    LogLevel::INFO
+                                },
+                                line: format!(
+                                    "[Loser Launcher] Process exited with code {code:?}"
+                                ),
+                                timestamp: now_ts(),
+                            };
+                            (st, log)
+                        }
+                        Err(err) => {
+                            let st = LaunchState {
+                                state: LaunchStateKind::Idle,
+                                instance_id: None,
+                                message: Some(format!("Lost track of {inst_name} process: {err}")),
+                                exit_code: None,
+                            };
+                            let log = ConsoleLogEvent {
+                                instance_id: inst_id.clone(),
+                                stream: "launcher".into(),
+                                level: LogLevel::ERROR,
+                                line: format!("[Loser Launcher] Process wait error: {err}"),
+                                timestamp: now_ts(),
+                            };
+                            (st, log)
+                        }
                     };
+
                     *state_arc.lock().await = next_state.clone();
                     state_sink(next_state);
 
-                    let ev = ConsoleLogEvent {
-                        instance_id: inst_id.clone(),
-                        stream: "launcher".into(),
-                        level: if crashed { LogLevel::ERROR } else { LogLevel::INFO },
-                        line: format!("[Loser Launcher] Process exited with code {:?}", code),
-                        timestamp: now_ts(),
-                    };
                     let mut h = history_arc.lock().await;
                     h.push(ev.clone());
                     if h.len() > 2000 {
-                        h.remove(0);
+                        let overflow = h.len() - 2000;
+                        h.drain(0..overflow);
                     }
                     drop(h);
                     console_sink(ev);
@@ -507,10 +576,10 @@ impl ProcessManager {
         console_sink: &ConsoleSink,
         state_sink: &StateSink,
     ) -> LauncherResult<()> {
-        let mut guard = self.child.lock().await;
-        if let Some(mut child) = guard.take() {
+        let mut child_opt = self.child.lock().await.take();
+        if let Some(mut child) = child_opt.take() {
             let _ = child.kill().await;
-            drop(guard);
+            let _ = child.wait().await;
             let next = LaunchState {
                 state: LaunchStateKind::Idle,
                 instance_id: None,
@@ -537,8 +606,8 @@ impl ProcessManager {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
     use crate::core::loaders::ModLoaderKind;
+    use std::path::PathBuf;
 
     fn offline_session() -> AuthenticatedSession {
         AuthenticatedSession {
@@ -590,7 +659,10 @@ mod tests {
             asset_index_id: "1.8".into(),
             assets_dir: PathBuf::from("/meta/assets"),
             natives_dir: PathBuf::from("/games/test/natives"),
-            classpath: vec![PathBuf::from("/libs/a.jar"), PathBuf::from("/versions/1.8.9.jar")],
+            classpath: vec![
+                PathBuf::from("/libs/a.jar"),
+                PathBuf::from("/versions/1.8.9.jar"),
+            ],
             java_major_version: 8,
             legacy_minecraft_args: Some(
                 "--username ${auth_player_name} --version ${version_name} --gameDir ${game_directory} --assetsDir ${assets_root} --assetIndex ${assets_index_name} --uuid ${auth_uuid} --accessToken ${auth_access_token} --userType ${user_type}"
@@ -600,17 +672,17 @@ mod tests {
             modern_jvm_args: vec![],
         };
 
-        let built = build_command_args(&inst, &bundle, &offline_session(), ":", Some("mc.hypixel.net"));
+        let built = build_command_args(&inst, &bundle, &offline_session(), ":");
         assert!(built.args.contains(&"-Xms1024M".to_string()));
         assert!(built.args.contains(&"-Xmx4096M".to_string()));
-        assert!(built.args.contains(&"-Djava.library.path=/games/test/natives".to_string()));
-        assert!(built.args.contains(&"/libs/a.jar:/versions/1.8.9.jar".to_string()));
+        assert!(built
+            .args
+            .contains(&"-Djava.library.path=/games/test/natives".to_string()));
+        assert!(built
+            .args
+            .contains(&"/libs/a.jar:/versions/1.8.9.jar".to_string()));
         assert!(built.args.contains(&"LoserDev".to_string()));
         assert!(built.args.contains(&"legacy".to_string()));
-        assert!(built.args.contains(&"--server".to_string()));
-        assert!(built.args.contains(&"mc.hypixel.net".to_string()));
-        assert!(built.args.contains(&"--port".to_string()));
-        assert!(built.args.contains(&"25565".to_string()));
         assert!(!built.args.iter().any(|a| a.contains("${")));
     }
 
@@ -624,7 +696,10 @@ mod tests {
             asset_index_id: "19".into(),
             assets_dir: PathBuf::from("/meta/assets"),
             natives_dir: PathBuf::from("/games/test/natives"),
-            classpath: vec![PathBuf::from("/libs/fabric.jar"), PathBuf::from("/versions/1.21.4.jar")],
+            classpath: vec![
+                PathBuf::from("/libs/fabric.jar"),
+                PathBuf::from("/versions/1.21.4.jar"),
+            ],
             java_major_version: 21,
             legacy_minecraft_args: None,
             modern_game_args: vec![
@@ -646,29 +721,20 @@ mod tests {
             ],
         };
 
-        let built = build_command_args(&inst, &bundle, &session, ";", Some("mc.hypixel.net"));
-        assert!(built.args.contains(&"/libs/fabric.jar;/versions/1.21.4.jar".to_string()));
+        let built = build_command_args(&inst, &bundle, &session, ";");
+        assert!(built
+            .args
+            .contains(&"/libs/fabric.jar;/versions/1.21.4.jar".to_string()));
         assert!(built.args.contains(&"NaiiJea".to_string()));
         assert!(built.args.contains(&"msa".to_string()));
         assert!(built.args.contains(&session.uuid));
         assert!(built.args.contains(&session.access_token));
         assert!(built.args.contains(&session.xuid));
-        assert!(built.args.contains(&"--quickPlayMultiplayer".to_string()));
-        assert!(built.args.contains(&"mc.hypixel.net".to_string()));
         assert!(!built.args.iter().any(|a| a.contains("${")));
     }
 
     #[test]
-    fn quick_play_version_detection() {
-        assert!(!is_quick_play_version("1.8.9"));
-        assert!(!is_quick_play_version("1.19.4"));
-        assert!(is_quick_play_version("1.20.1"));
-        assert!(is_quick_play_version("1.21.11"));
-        assert!(is_quick_play_version("26.4.1"));
-    }
-
-    #[test]
-    fn redacts_tokens_and_access_token_flags() {
+    fn redacts_tokens_flags_and_bearer_headers() {
         let secret = "eyJhbGciOiJSUzI1NiJ9.REAL_SECRET_JWT_PAYLOAD.sig".to_string();
         let line = format!("Debug dump: token={secret} ok");
         assert_eq!(
@@ -676,10 +742,17 @@ mod tests {
             "Debug dump: token=[REDACTED] ok"
         );
 
-        let flag_line = "Args: --username Steve --accessToken super_secret_value --userType msa";
+        let flag_line =
+            "Args: --accessToken secret_one --userType msa --accessToken=secret_two";
         assert_eq!(
             redact_secrets(flag_line, &[]),
-            "Args: --username Steve --accessToken [REDACTED] --userType msa"
+            "Args: --accessToken [REDACTED] --userType msa --accessToken=[REDACTED]"
+        );
+
+        let bearer_line = "Header: Authorization: Bearer eyJhbGciOi.abc.def, status=401";
+        assert_eq!(
+            redact_secrets(bearer_line, &[]),
+            "Header: Authorization: Bearer [REDACTED], status=401"
         );
 
         let clean = "[Render thread/INFO]: Setting user: Steve";

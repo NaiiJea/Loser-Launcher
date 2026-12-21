@@ -4,12 +4,12 @@ use serde_json::Value;
 
 use crate::error::{LauncherError, LauncherResult};
 
+const USER_AGENT: &str = concat!("LoserLauncher/", env!("CARGO_PKG_VERSION"));
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 pub enum ModLoaderKind {
     Vanilla,
     Fabric,
-    Forge,
-    NeoForge,
     Ornithe,
 }
 
@@ -18,8 +18,6 @@ impl ModLoaderKind {
         match self {
             Self::Vanilla => "Vanilla",
             Self::Fabric => "Fabric",
-            Self::Forge => "Forge",
-            Self::NeoForge => "NeoForge",
             Self::Ornithe => "Ornithe",
         }
     }
@@ -48,7 +46,7 @@ pub struct LoaderProfilePatch {
     pub extra_game_args: Vec<String>,
 }
 
-/// Extensible mod loader trait supporting Vanilla, Fabric, and Ornithe (plus Forge/NeoForge stubs).
+/// Mod loader trait supporting Vanilla, Fabric, and Ornithe.
 #[async_trait]
 pub trait ModLoader: Send + Sync {
     fn kind(&self) -> ModLoaderKind;
@@ -65,6 +63,26 @@ pub trait ModLoader: Send + Sync {
         mc_version: &str,
         loader_version: Option<&str>,
     ) -> LauncherResult<LoaderProfilePatch>;
+}
+
+/// Return a version-independent Maven key (`group:artifact` or `group:artifact:classifier`)
+/// used to deduplicate loader-overridden libraries against Mojang's base manifest.
+pub fn maven_artifact_key(coord: &str) -> Option<String> {
+    let coords_part = coord.split_once('@').map(|(c, _)| c).unwrap_or(coord);
+    let parts: Vec<&str> = coords_part.split(':').collect();
+    if parts.len() < 3 {
+        return None;
+    }
+    let group = parts[0].trim();
+    let artifact = parts[1].trim();
+    if group.is_empty() || artifact.is_empty() {
+        return None;
+    }
+    if parts.len() >= 4 && !parts[3].trim().is_empty() {
+        Some(format!("{group}:{artifact}:{}", parts[3].trim()))
+    } else {
+        Some(format!("{group}:{artifact}"))
+    }
 }
 
 /// Convert Maven coordinates `group:artifact:version[:classifier][@ext]` to a relative repository path.
@@ -95,13 +113,19 @@ fn parse_fabric_style_versions(data: Vec<Value>) -> Vec<LoaderVersionInfo> {
         .filter_map(|item| {
             let loader = item.get("loader")?;
             let version = loader.get("version")?.as_str()?.to_string();
-            let stable = loader.get("stable").and_then(|v| v.as_bool()).unwrap_or(false);
+            let stable = loader
+                .get("stable")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
             Some(LoaderVersionInfo { version, stable })
         })
         .collect()
 }
 
-fn parse_fabric_style_profile(profile: &Value, default_maven: &str) -> LauncherResult<LoaderProfilePatch> {
+fn parse_fabric_style_profile(
+    profile: &Value,
+    default_maven: &str,
+) -> LauncherResult<LoaderProfilePatch> {
     let main_class = profile
         .get("mainClass")
         .and_then(|v| v.as_str())
@@ -212,7 +236,7 @@ impl ModLoader for FabricLoader {
         );
         let data: Vec<Value> = client
             .get(&url)
-            .header("User-Agent", "LoserLauncher/0.1.0")
+            .header("User-Agent", USER_AGENT)
             .send()
             .await?
             .error_for_status()?
@@ -237,7 +261,7 @@ impl ModLoader for FabricLoader {
         );
         let profile: Value = client
             .get(&profile_url)
-            .header("User-Agent", "LoserLauncher/0.1.0")
+            .header("User-Agent", USER_AGENT)
             .send()
             .await?
             .error_for_status()?
@@ -248,7 +272,7 @@ impl ModLoader for FabricLoader {
     }
 }
 
-/// Ornithe MC Meta API v3 implementation (verified endpoints on `meta.ornithemc.net`).
+/// Ornithe MC Meta API v3 implementation.
 pub struct OrnitheLoader;
 
 #[async_trait]
@@ -268,7 +292,7 @@ impl ModLoader for OrnitheLoader {
         );
         let data: Vec<Value> = client
             .get(&url)
-            .header("User-Agent", "LoserLauncher/0.1.0")
+            .header("User-Agent", USER_AGENT)
             .send()
             .await?
             .error_for_status()?
@@ -293,7 +317,7 @@ impl ModLoader for OrnitheLoader {
         );
         let profile: Value = client
             .get(&profile_url)
-            .header("User-Agent", "LoserLauncher/0.1.0")
+            .header("User-Agent", USER_AGENT)
             .send()
             .await?
             .error_for_status()?
@@ -313,17 +337,11 @@ fn extract_string_args(node: Option<&Value>) -> Vec<String> {
         .collect()
 }
 
-pub fn get_loader(kind: ModLoaderKind) -> LauncherResult<Box<dyn ModLoader>> {
+pub fn get_loader(kind: ModLoaderKind) -> Box<dyn ModLoader> {
     match kind {
-        ModLoaderKind::Vanilla => Ok(Box::new(VanillaLoader)),
-        ModLoaderKind::Fabric => Ok(Box::new(FabricLoader)),
-        ModLoaderKind::Ornithe => Ok(Box::new(OrnitheLoader)),
-        ModLoaderKind::Forge | ModLoaderKind::NeoForge => {
-            Err(LauncherError::Unsupported(format!(
-                "{} support is not implemented yet.",
-                kind.as_str()
-            )))
-        }
+        ModLoaderKind::Vanilla => Box::new(VanillaLoader),
+        ModLoaderKind::Fabric => Box::new(FabricLoader),
+        ModLoaderKind::Ornithe => Box::new(OrnitheLoader),
     }
 }
 
@@ -344,11 +362,22 @@ mod tests {
     }
 
     #[test]
-    fn enables_vanilla_fabric_and_ornithe() {
-        assert!(get_loader(ModLoaderKind::Vanilla).is_ok());
-        assert!(get_loader(ModLoaderKind::Fabric).is_ok());
-        assert!(get_loader(ModLoaderKind::Ornithe).is_ok());
-        assert!(get_loader(ModLoaderKind::Forge).is_err());
-        assert!(get_loader(ModLoaderKind::NeoForge).is_err());
+    fn extracts_maven_artifact_keys() {
+        assert_eq!(
+            maven_artifact_key("org.ow2.asm:asm:9.7.1"),
+            Some("org.ow2.asm:asm".into())
+        );
+        assert_eq!(
+            maven_artifact_key("org.lwjgl:lwjgl:3.3.3:natives-linux@jar"),
+            Some("org.lwjgl:lwjgl:natives-linux".into())
+        );
+        assert_eq!(maven_artifact_key("invalid"), None);
+    }
+
+    #[test]
+    fn returns_supported_loaders() {
+        assert_eq!(get_loader(ModLoaderKind::Vanilla).kind(), ModLoaderKind::Vanilla);
+        assert_eq!(get_loader(ModLoaderKind::Fabric).kind(), ModLoaderKind::Fabric);
+        assert_eq!(get_loader(ModLoaderKind::Ornithe).kind(), ModLoaderKind::Ornithe);
     }
 }

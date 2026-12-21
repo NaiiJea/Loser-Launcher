@@ -63,7 +63,3 @@ impl Default for LaunchState {
 pub type ProgressSink = Arc<dyn Fn(DownloadProgressEvent) + Send + Sync>;
 pub type ConsoleSink = Arc<dyn Fn(ConsoleLogEvent) + Send + Sync>;
 pub type StateSink = Arc<dyn Fn(LaunchState) + Send + Sync>;
-
-pub fn noop_progress_sink() -> ProgressSink {
-    Arc::new(|_| {})
-}

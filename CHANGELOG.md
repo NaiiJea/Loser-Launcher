@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+### Removed
+
+- Prune Bedrock UWP launcher, Discord RPC, 3D Skin Wardrobe (`skinview3d`), Screenshot Gallery, Resource/Shader drag-and-drop, Auto-Updater, Server Status/Quick-Play pingers, Forge/NeoForge stubs, multi-theme/pixel CSS overrides, and first-run setup screen.
+
+### Fixed
+
+- Harden atomic JSON persistence (`instances.json`, `accounts.json`, `settings.json`) and concurrent download temp files.
+- Deduplicate loader-overridden libraries on classpath and auto-recover corrupt cached Mojang JSONs.
+- Add `javaPathOverride` persistence, Adoptium JDK fallback, Windows `CREATE_NO_WINDOW`, and safe staging swap for managed Java runtimes.
+- Add double-launch race protection, child process reaping, and expanded token/Bearer redaction in console logs.
+- Add Microsoft login cancellation guard, Ornithe loader version picker, graceful optional pack mod skipping, and `ModBrowserView` race/slug fixes.
+
 ## [0.2.2] - 2026-12-20
 
 ### Changed

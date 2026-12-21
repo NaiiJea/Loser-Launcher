@@ -69,31 +69,21 @@ jobs:
         uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tagName: ${{ github.ref_name }}
           releaseName: 'Loser Launcher ${{ github.ref_name }}'
           releaseBody: 'See assets below for Windows (.msi / .exe) and Linux (.AppImage / .deb) builds.'
           releaseDraft: true
           prerelease: false
-          includeUpdaterJson: true
           args: ${{ matrix.args }}
 
       - name: Build artifacts on manual dispatch
         if: github.event_name == 'workflow_dispatch'
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          CONFIG_ARGS=''
-          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
-            CONFIG_ARGS='--config {"bundle":{"createUpdaterArtifacts":false}}'
-          fi
           if [ -n "${{ matrix.args }}" ]; then
-            npm run tauri build -- ${{ matrix.args }} $CONFIG_ARGS
+            npm run tauri build -- ${{ matrix.args }}
           else
-            npm run tauri build -- $CONFIG_ARGS
+            npm run tauri build
           fi
 
       - name: Upload Windows artifacts

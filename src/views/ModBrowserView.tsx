@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Search, Loader2, Trash2, Package, Check } from 'lucide-react';
 import { api } from '../lib/tauri';
 import type { InstalledMod, Instance, ModrinthModHit } from '../types/launcher';
@@ -44,18 +44,44 @@ export function ModBrowserView({
   const [installed, setInstalled] = useState<InstalledMod[]>([]);
   const [installingId, setInstallingId] = useState<string | null>(null);
   const [installedSlugs, setInstalledSlugs] = useState<Set<string>>(new Set());
+  const searchSeqRef = useRef(0);
+  const installedSeqRef = useRef(0);
+
+  const selectedId = selectedInstance?.id ?? null;
+
+  useEffect(() => {
+    setInstalledSlugs(new Set());
+    setResults([]);
+  }, [selectedId]);
 
   const refreshInstalled = useCallback(async () => {
-    if (!selectedInstance) return;
-    setInstalled(await api.listInstanceMods(selectedInstance.id));
+    const seq = ++installedSeqRef.current;
+    if (!selectedInstance) {
+      setInstalled([]);
+      return;
+    }
+    try {
+      const list = await api.listInstanceMods(selectedInstance.id);
+      if (installedSeqRef.current === seq) {
+        setInstalled(list);
+      }
+    } catch {
+      if (installedSeqRef.current === seq) {
+        setInstalled([]);
+      }
+    }
   }, [selectedInstance]);
 
   useEffect(() => {
     refreshInstalled();
+    return () => {
+      installedSeqRef.current += 1;
+    };
   }, [refreshInstalled]);
 
   const runSearch = useCallback(async () => {
     if (!selectedInstance) return;
+    const seq = ++searchSeqRef.current;
     setSearching(true);
     try {
       const res = await api.searchModrinthMods({
@@ -66,18 +92,27 @@ export function ModBrowserView({
         sort,
         limit: 25,
       });
-      setResults(res.hits);
+      if (searchSeqRef.current === seq) {
+        setResults(res.hits);
+      }
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'SEARCH FAILED', 'error');
+      if (searchSeqRef.current === seq) {
+        onNotify(err instanceof Error ? err.message : 'SEARCH FAILED', 'error');
+      }
     } finally {
-      setSearching(false);
+      if (searchSeqRef.current === seq) {
+        setSearching(false);
+      }
     }
   }, [selectedInstance, query, category, sort, onNotify]);
 
   useEffect(() => {
     if (subTab === 'browse' && selectedInstance) {
       const timer = window.setTimeout(runSearch, 180);
-      return () => window.clearTimeout(timer);
+      return () => {
+        window.clearTimeout(timer);
+        searchSeqRef.current += 1;
+      };
     }
     return undefined;
   }, [subTab, selectedInstance, runSearch]);
@@ -119,6 +154,16 @@ export function ModBrowserView({
   const handleDeleteMod = async (mod: InstalledMod) => {
     try {
       await api.deleteInstanceMod(selectedInstance.id, mod.fileName);
+      const normFile = mod.fileName.toLowerCase().replace(/[-_]/g, '');
+      setInstalledSlugs((prev) => {
+        const next = new Set(prev);
+        for (const slug of prev) {
+          if (normFile.includes(slug.replace(/-/g, ''))) {
+            next.delete(slug);
+          }
+        }
+        return next;
+      });
       await refreshInstalled();
       onModsChanged();
       onNotify(`REMOVED ${mod.displayName}`);
@@ -177,7 +222,6 @@ export function ModBrowserView({
 
         {subTab === 'browse' ? (
           <>
-            {/* Search & Filters */}
             <div className="flex flex-wrap items-center gap-2 border-b border-white/[0.06] px-5 py-3">
               <div className="relative flex-1 min-w-[180px]">
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
@@ -224,7 +268,6 @@ export function ModBrowserView({
               </select>
             </div>
 
-            {/* Compact Rows */}
             <div className="flex-1 overflow-y-auto divide-y divide-white/[0.05]">
               {searching ? (
                 <div className="flex h-full items-center justify-center gap-2 font-mono-code text-[11px] uppercase tracking-wider text-zinc-500">
