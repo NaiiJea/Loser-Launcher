@@ -3,46 +3,26 @@
 ## Supported Versions
 
 | Version | Supported |
-| --- | --- |
-| `1.0.0-beta.x` | :white_check_mark: Yes |
-| `< 1.0.0` | :x: No |
-
-Security fixes are applied to the latest beta/release on `main`. Please make sure you are running the most recent version before reporting an issue.
+| :--- | :--- |
+| `1.0.0-beta.x` | Yes |
+| `< 1.0.0-beta.1` | No |
 
 ## Reporting a Vulnerability
 
-**Please do not open a public GitHub issue for security vulnerabilities.**
+If you discover a security issue in Loser Launcher, please report it privately through **GitHub Security Advisories** (`Security` → `Advisories` → `Report a vulnerability` on this repository).
 
-Instead, report vulnerabilities privately using **GitHub Private Vulnerability Reporting**:
+If you prefer to open a GitHub issue for a non-sensitive concern, **do not include** access tokens, refresh tokens, session IDs, account files (`accounts.json`), or unredacted logs.
 
-- [Open a private security advisory](https://github.com/NaiiJea/Loser-Launcher/security/advisories/new)
+Please include:
+- A clear description of the issue and its potential impact.
+- Steps to reproduce or a proof of concept.
+- Your OS and launcher version.
 
-### What to Include
+## Built-in Safeguards
 
-To help reproduce and resolve the issue quickly, please include:
-
-- Affected launcher version (e.g. `1.0.0-beta.2`) and operating system
-- Clear, step-by-step instructions to reproduce the vulnerability
-- Proof of concept, logs, or screenshots (with personal info and tokens redacted)
-- Potential impact and any suggested remediation, if known
-
-### Response & Disclosure
-
-- Maintainers aim to acknowledge new reports within **72 hours** on a best-effort basis.
-- You will receive status updates as the report is triaged, fixed, and prepared for release.
-- Please allow reasonable time for a fix and release before publicly disclosing details (coordinated disclosure).
-
-## Security Scope
-
-Areas of particular interest for Loser Launcher include:
-
-- **Tauri IPC & Content Security Policy (CSP)** boundaries in `src-tauri/tauri.conf.json`
-- **Microsoft authentication** and token storage/redaction in logs
-- **Process spawning** (Java runtime discovery/validation and external URL/folder opening)
-- **Local filesystem & archive handling** (path traversal, instance directory canonicalization, zip/tar extraction)
-- **Download & mod integrity** (Mojang, Fabric, Ornithe, and Modrinth endpoints)
-
-Out of scope:
-
-- Vulnerabilities inside Minecraft itself, Java runtimes, or third-party mods/loaders (please report those upstream).
-- Denial-of-service or issues requiring physical access to an already-compromised user machine.
+- **Strict Content Security Policy (CSP):** Restricts script, style, image, font, and connection origins in `tauri.conf.json`, with `object-src 'none'`, `frame-src 'none'`, and `frame-ancestors 'none'`.
+- **Safe External Opening:** External URLs and instance folders are opened through `tauri-plugin-opener` with URL validation rather than raw OS shell commands.
+- **Path Validation:** Instance directories are canonicalized before access to prevent path traversal outside managed locations.
+- **Atomic Persistence:** Local configuration files (`instances.json`, `accounts.json`, `settings.json`) are written atomically to reduce the risk of corruption.
+- **OAuth Device-Code Flow:** Microsoft sign-in uses the standard OAuth 2.0 device-code flow. Loser Launcher never asks for or stores your Microsoft password.
+- **Log Redaction:** Authentication tokens and `Bearer` headers are redacted from console logs.

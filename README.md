@@ -4,113 +4,78 @@
 
 # Loser Launcher
 
-**A modern, open-source launcher for Minecraft: Java Edition.**
+A lightweight, open-source desktop launcher for Minecraft: Java Edition.
 
-Built with Tauri, Rust, React, and TypeScript.
-
-<br>
-
-[![Tauri](https://img.shields.io/badge/Tauri-24C8D8?style=for-the-badge&logo=tauri&logoColor=white)](https://tauri.app/)
-[![Rust](https://img.shields.io/badge/Rust-000000?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org/)
-[![React](https://img.shields.io/badge/React-20232A?style=for-the-badge&logo=react&logoColor=61DAFB)](https://react.dev/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![Release](https://img.shields.io/badge/release-v1.0.0--beta.2-18181b?style=flat-square)](https://github.com/NaiiJea/Loser-Launcher/releases/tag/v1.0.0-beta.2)
+[![License](https://img.shields.io/badge/license-MPL--2.0-18181b?style=flat-square)](LICENSE)
+[![Platform](https://img.shields.io/badge/platform-Windows%20x64-18181b?style=flat-square)](https://github.com/NaiiJea/Loser-Launcher/releases)
+[![Tauri v2](https://img.shields.io/badge/Tauri-v2-24C8D8?style=flat-square&logo=tauri&logoColor=white)](https://tauri.app/)
 
 </div>
 
 ---
 
-## Overview
+## Features
 
-Loser Launcher is a modern Minecraft: Java Edition launcher focused on providing a clean, straightforward, and accessible desktop experience.
+- **Vanilla, Fabric & Ornithe profiles** — Create and manage isolated instances with per-instance memory, JVM flags, and loader versions.
+- **4 Signature Packs** — One-click setup for curated packs (`Loser PvP 1.8.9`, `Loser Modern PvP`, `Loser SMP+`, and `Loser Lite`).
+- **Modrinth browser** — Search, install, toggle, and remove mods directly inside any instance.
+- **Eclipse Temurin runtime manager** — Detect installed Java runtimes or download managed Temurin JREs (Java 8, 17, 21, 25).
+- **Live console** — Stream launcher and game logs in real time with automatic token and `Bearer` redaction.
+- **Microsoft OAuth device-code sign-in** — Sign in via the standard browser device-code flow without entering or storing your password in the app.
+- **`Ctrl+K` command palette** — Quickly jump between views, instances, and launcher actions.
 
-Built with modern technologies, it combines the performance of Rust with the flexibility of React and Tauri.
+## Installation
 
-## Technology Stack
+Download the latest Windows installer from [GitHub Releases](https://github.com/NaiiJea/Loser-Launcher/releases).
 
-| Component | Technology |
-|:----------|:-----------|
-| **Framework** | [Tauri](https://tauri.app/) |
-| **Backend** | [Rust](https://www.rust-lang.org/) |
-| **Frontend** | [React](https://react.dev/) |
-| **Language** | [TypeScript](https://www.typescriptlang.org/) |
-| **Minecraft Integration** | [portablemc](https://github.com/theorzr/portablemc) |
+> **Windows SmartScreen note:** Release builds are currently unsigned open-source binaries, so Windows SmartScreen may show a "Windows protected your PC" prompt on first run. If you downloaded the installer from the official GitHub Releases page, click **More info → Run anyway** to continue. You can also inspect the source or build it yourself below.
 
-## Development
+## Build from Source
 
 ### Prerequisites
 
-Before getting started, ensure you have the following installed:
-
-- [Node.js](https://nodejs.org/) and npm
+- [Node.js](https://nodejs.org/) (LTS) and npm
 - [Rust](https://www.rust-lang.org/tools/install)
-- [Tauri development prerequisites](https://tauri.app/start/prerequisites/)
+- [Tauri v2 prerequisites](https://tauri.app/start/prerequisites/) for your OS
 
-### Getting Started
-
-**1. Clone the repository**
+### Commands
 
 ```bash
 git clone https://github.com/NaiiJea/Loser-Launcher.git
 cd Loser-Launcher
-```
-
-**2. Install dependencies**
-
-```bash
 npm install
-```
-
-**3. Start the application in development mode**
-
-```bash
 npm run tauri dev
 ```
 
-### Frontend Development
-
-To run only the frontend development server:
-
-```bash
-npm run dev
-```
-
-### Production Build
-
-To build the application for production:
+For a production build:
 
 ```bash
 npm run tauri build
 ```
 
-## Contributing
+## Security & Privacy
 
-Contributions, suggestions, and improvements are welcome.
+- **[Security Policy](SECURITY.md)** — Supported versions, private vulnerability reporting, and built-in safeguards.
+- **[Privacy Policy](PRIVACY.md)** — Zero telemetry, local data storage details, and the exact list of external APIs contacted.
 
-If you'd like to contribute:
+## Attribution & License
 
-1. Fork the repository.
-2. Create a new branch for your changes.
-3. Make and test your changes.
-4. Submit a pull request.
+Loser Launcher is licensed under the [Mozilla Public License 2.0 (MPL-2.0)](LICENSE).
 
-Please ensure your changes follow the project's existing conventions.
-
-## License
-
-This project is licensed under the terms specified in the [LICENSE](LICENSE) file.
+Built with and powered by:
+- [Tauri](https://tauri.app/) & [Rust](https://www.rust-lang.org/)
+- [React](https://react.dev/) & [TypeScript](https://www.typescriptlang.org/)
+- [Lucide](https://lucide.dev/)
+- [portablemc](https://github.com/theorzr/portablemc)
+- [Fabric](https://fabricmc.net/) & [Ornithe](https://ornithemc.net/)
+- [Modrinth](https://modrinth.com/)
+- [Eclipse Adoptium](https://adoptium.net/)
 
 ---
 
 <div align="center">
 
-### Disclaimer
-
-**NOT AN OFFICIAL MINECRAFT PRODUCT.**
-
-**NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.**
-
-<br>
-
-<sub>Made for the Minecraft: Java Edition community.</sub>
+**NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.**
 
 </div>
