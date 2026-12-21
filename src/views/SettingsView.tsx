@@ -518,9 +518,37 @@ export function SettingsView({
               </div>
             </div>
 
-            <p className="border-t border-white/[0.06] pt-3 text-[11px] leading-relaxed text-[rgba(255,255,255,0.38)]">
-              NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.
-            </p>
+            <div className="border-t border-white/[0.06] pt-3 space-y-2">
+              <p className="text-[11px] leading-relaxed text-[rgba(255,255,255,0.38)]">
+                NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.
+              </p>
+              <div className="flex items-center gap-3 text-[9.5px] font-semibold uppercase tracking-[0.14em] text-zinc-500">
+                {[
+                  { label: 'GITHUB', url: 'https://github.com/NaiiJea/Loser-Launcher' },
+                  {
+                    label: 'PRIVACY',
+                    url: 'https://github.com/NaiiJea/Loser-Launcher/blob/main/PRIVACY.md',
+                  },
+                  {
+                    label: 'SECURITY',
+                    url: 'https://github.com/NaiiJea/Loser-Launcher/blob/main/SECURITY.md',
+                  },
+                ].map((link) => (
+                  <button
+                    key={link.label}
+                    type="button"
+                    onClick={() => {
+                      api.openExternalUrl(link.url).catch(() => {
+                        onNotify('FAILED TO OPEN LINK', 'error');
+                      });
+                    }}
+                    className="transition-colors hover:text-zinc-200 cursor-pointer"
+                  >
+                    {link.label}
+                  </button>
+                ))}
+              </div>
+            </div>
           </BentoCard>
         </div>
       </div>
