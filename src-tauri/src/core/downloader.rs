@@ -12,12 +12,19 @@ use uuid::Uuid;
 
 use crate::core::events::{DownloadProgressEvent, ProgressSink};
 use crate::core::instances::Instance;
-use crate::core::loaders::{get_loader, maven_artifact_key, maven_coord_to_path};
+use crate::core::java::required_java_for_loader;
+use crate::core::loaders::{get_loader, maven_artifact_key, maven_coord_to_path, ModLoaderKind};
 use crate::core::paths::AppPaths;
 use crate::error::{LauncherError, LauncherResult};
 
 pub const MOJANG_MANIFEST_URL: &str =
     "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
+const MAVEN_CENTRAL_BASE: &str = "https://repo1.maven.org/maven2";
+const ORNITHE_SLF4J_COORDS: [&str; 2] = [
+    "org.slf4j:slf4j-api:2.0.17",
+    "org.slf4j:slf4j-simple:2.0.17",
+];
+const ORNITHE_FASTUTIL_COORD: &str = "it.unimi.dsi:fastutil:8.5.12";
 const USER_AGENT: &str = concat!("LoserLauncher/", env!("CARGO_PKG_VERSION"));
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -406,6 +413,158 @@ fn extract_argument_list(node: Option<&Value>, os_name: &str, os_arch: &str) -> 
     out
 }
 
+#[derive(Debug, Clone)]
+pub struct ResolvedLibraryEntry {
+    pub artifact_task: Option<DownloadTask>,
+    pub classpath_path: Option<PathBuf>,
+    pub native_task: Option<DownloadTask>,
+    pub native_jar: Option<PathBuf>,
+}
+
+/// Resolve a single Mojang/loader library JSON object into optional base artifact
+/// and legacy OS native classifier tasks.
+///
+/// For natives-only libraries (where `downloads` is present with no `artifact`, or
+/// `natives` is set without `downloads.artifact`), no base Maven JAR URL or classpath
+/// entry is synthesized. The Maven fallback URL is only constructed when `downloads`
+/// itself is absent and the library is not marked as having `natives`.
+pub fn resolve_library_entry(
+    lib: &Value,
+    libraries_dir: &Path,
+    os_name: &str,
+    os_arch: &str,
+    arch_bits: &str,
+    overridden_by_loader: bool,
+) -> Option<ResolvedLibraryEntry> {
+    if !rules_allow_os(lib.get("rules"), os_name, os_arch) {
+        return None;
+    }
+
+    let mut artifact_task = None;
+    let mut classpath_path = None;
+    let mut native_task = None;
+    let mut native_jar = None;
+
+    let downloads = lib.get("downloads").filter(|d| !d.is_null());
+    let artifact = downloads
+        .and_then(|d| d.get("artifact"))
+        .filter(|a| !a.is_null());
+    let has_natives = lib.get("natives").is_some_and(|n| !n.is_null());
+
+    if !overridden_by_loader {
+        if let Some(artifact) = artifact {
+            if let (Some(url), Some(rel)) = (
+                artifact.get("url").and_then(|v| v.as_str()),
+                artifact.get("path").and_then(|v| v.as_str()),
+            ) {
+                let dest = libraries_dir.join(rel);
+                let sha1 = artifact
+                    .get("sha1")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
+                artifact_task = Some(DownloadTask {
+                    url: url.to_string(),
+                    dest: dest.clone(),
+                    sha1,
+                    label: rel.to_string(),
+                });
+                classpath_path = Some(dest);
+            }
+        } else if downloads.is_none() && !has_natives {
+            if let Some(name) = lib.get("name").and_then(|v| v.as_str()) {
+                if let Ok(rel) = maven_coord_to_path(name) {
+                    let url = format!(
+                        "{}/{}",
+                        lib.get("url")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("https://libraries.minecraft.net")
+                            .trim_end_matches('/'),
+                        rel
+                    );
+                    let dest = libraries_dir.join(&rel);
+                    artifact_task = Some(DownloadTask {
+                        url,
+                        dest: dest.clone(),
+                        sha1: None,
+                        label: rel,
+                    });
+                    classpath_path = Some(dest);
+                }
+            }
+        }
+    }
+
+    // Legacy classifiers natives (1.8.9 - 1.12.2)
+    if let (Some(natives_map), Some(classifiers)) = (
+        lib.get("natives").and_then(|n| n.as_object()),
+        downloads
+            .and_then(|d| d.get("classifiers"))
+            .and_then(|c| c.as_object()),
+    ) {
+        if let Some(classifier_tpl) = natives_map.get(os_name).and_then(|v| v.as_str()) {
+            let classifier_key = classifier_tpl.replace("${arch}", arch_bits);
+            if let Some(native_art) = classifiers.get(&classifier_key) {
+                if let (Some(url), Some(rel)) = (
+                    native_art.get("url").and_then(|v| v.as_str()),
+                    native_art.get("path").and_then(|v| v.as_str()),
+                ) {
+                    let dest = libraries_dir.join(rel);
+                    let sha1 = native_art
+                        .get("sha1")
+                        .and_then(|v| v.as_str())
+                        .map(|s| s.to_string());
+                    native_task = Some(DownloadTask {
+                        url: url.to_string(),
+                        dest: dest.clone(),
+                        sha1,
+                        label: rel.to_string(),
+                    });
+                    native_jar = Some(dest);
+                }
+            }
+        }
+    }
+
+    Some(ResolvedLibraryEntry {
+        artifact_task,
+        classpath_path,
+        native_task,
+        native_jar,
+    })
+}
+
+/// Return Maven Central download tasks for compatibility libraries missing from an Ornithe
+/// instance's merged classpath (e.g. SLF4J and FastUtil on legacy Minecraft 1.8.9).
+pub fn ornithe_missing_compat_tasks(
+    loader: ModLoaderKind,
+    merged_lib_keys: &HashSet<String>,
+    libraries_dir: &Path,
+) -> Vec<DownloadTask> {
+    if loader != ModLoaderKind::Ornithe {
+        return Vec::new();
+    }
+    let mut tasks = Vec::new();
+    let mut push_coord = |coord: &str| {
+        if let Ok(rel) = maven_coord_to_path(coord) {
+            tasks.push(DownloadTask {
+                url: format!("{MAVEN_CENTRAL_BASE}/{rel}"),
+                dest: libraries_dir.join(&rel),
+                sha1: None,
+                label: rel,
+            });
+        }
+    };
+    if !merged_lib_keys.contains("org.slf4j:slf4j-api") {
+        for coord in ORNITHE_SLF4J_COORDS {
+            push_coord(coord);
+        }
+    }
+    if !merged_lib_keys.contains("it.unimi.dsi:fastutil") {
+        push_coord(ORNITHE_FASTUTIL_COORD);
+    }
+    tasks
+}
+
 pub async fn prepare_instance_files(
     client: &reqwest::Client,
     paths: &AppPaths,
@@ -444,12 +603,13 @@ pub async fn prepare_instance_files(
     let version_json_path = version_dir.join(format!("{}.json", instance.mc_version));
     let version_json = load_or_fetch_json_cached(client, &meta.url, &version_json_path, None).await?;
 
-    // Required Java major version (legacy versions omit javaVersion -> Java 8)
-    let java_major_version = version_json
+    // Required Java major version (legacy versions omit javaVersion -> Java 8; Ornithe requires 17+)
+    let manifest_java_major = version_json
         .get("javaVersion")
         .and_then(|j| j.get("majorVersion"))
         .and_then(|v| v.as_u64())
         .unwrap_or(8) as u32;
+    let java_major_version = required_java_for_loader(manifest_java_major, instance.loader);
 
     // 2. Client JAR
     let client_dl = version_json
@@ -513,11 +673,10 @@ pub async fn prepare_instance_files(
     }
 
     // 4. Mojang libraries & OS natives (skipping main artifacts overridden by the loader)
+    let mut merged_lib_keys = loader_lib_keys.clone();
+    let libraries_dir = paths.libraries_dir();
     if let Some(libs) = version_json.get("libraries").and_then(|l| l.as_array()) {
         for lib in libs {
-            if !rules_allow_os(lib.get("rules"), os_name, os_arch) {
-                continue;
-            }
             let overridden_by_loader = lib
                 .get("name")
                 .and_then(|v| v.as_str())
@@ -525,89 +684,58 @@ pub async fn prepare_instance_files(
                 .map(|key| loader_lib_keys.contains(&key))
                 .unwrap_or(false);
 
-            if !overridden_by_loader {
-                if let Some(artifact) = lib.get("downloads").and_then(|d| d.get("artifact")) {
-                    if let (Some(url), Some(rel)) = (
-                        artifact.get("url").and_then(|v| v.as_str()),
-                        artifact.get("path").and_then(|v| v.as_str()),
-                    ) {
-                        let dest = paths.libraries_dir().join(rel);
-                        let sha1 = artifact
-                            .get("sha1")
-                            .and_then(|v| v.as_str())
-                            .map(|s| s.to_string());
-                        if seen_lib_dests.insert(dest.clone()) {
-                            lib_tasks.push(DownloadTask {
-                                url: url.to_string(),
-                                dest: dest.clone(),
-                                sha1,
-                                label: rel.to_string(),
-                            });
-                        }
-                        if classpath_set.insert(dest.clone()) {
-                            classpath.push(dest);
-                        }
-                    }
-                } else if let Some(name) = lib.get("name").and_then(|v| v.as_str()) {
-                    if let Ok(rel) = maven_coord_to_path(name) {
-                        let url = format!(
-                            "{}/{}",
-                            lib.get("url")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or("https://libraries.minecraft.net")
-                                .trim_end_matches('/'),
-                            rel
-                        );
-                        let dest = paths.libraries_dir().join(&rel);
-                        if seen_lib_dests.insert(dest.clone()) {
-                            lib_tasks.push(DownloadTask {
-                                url,
-                                dest: dest.clone(),
-                                sha1: None,
-                                label: rel,
-                            });
-                        }
-                        if classpath_set.insert(dest.clone()) {
-                            classpath.push(dest);
-                        }
-                    }
+            let Some(resolved) = resolve_library_entry(
+                lib,
+                &libraries_dir,
+                os_name,
+                os_arch,
+                arch_bits,
+                overridden_by_loader,
+            ) else {
+                continue;
+            };
+
+            if resolved.artifact_task.is_some() || resolved.classpath_path.is_some() {
+                if let Some(key) = lib
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .and_then(maven_artifact_key)
+                {
+                    merged_lib_keys.insert(key);
                 }
             }
 
-            // Legacy classifiers natives (1.8.9 - 1.12.2)
-            if let (Some(natives_map), Some(classifiers)) = (
-                lib.get("natives").and_then(|n| n.as_object()),
-                lib.get("downloads")
-                    .and_then(|d| d.get("classifiers"))
-                    .and_then(|c| c.as_object()),
-            ) {
-                if let Some(classifier_tpl) = natives_map.get(os_name).and_then(|v| v.as_str()) {
-                    let classifier_key = classifier_tpl.replace("${arch}", arch_bits);
-                    if let Some(native_art) = classifiers.get(&classifier_key) {
-                        if let (Some(url), Some(rel)) = (
-                            native_art.get("url").and_then(|v| v.as_str()),
-                            native_art.get("path").and_then(|v| v.as_str()),
-                        ) {
-                            let dest = paths.libraries_dir().join(rel);
-                            let sha1 = native_art
-                                .get("sha1")
-                                .and_then(|v| v.as_str())
-                                .map(|s| s.to_string());
-                            if seen_lib_dests.insert(dest.clone()) {
-                                lib_tasks.push(DownloadTask {
-                                    url: url.to_string(),
-                                    dest: dest.clone(),
-                                    sha1,
-                                    label: rel.to_string(),
-                                });
-                            }
-                            if seen_native_jars.insert(dest.clone()) {
-                                native_jars.push(dest);
-                            }
-                        }
-                    }
+            if let Some(task) = resolved.artifact_task {
+                if seen_lib_dests.insert(task.dest.clone()) {
+                    lib_tasks.push(task);
                 }
             }
+            if let Some(cp) = resolved.classpath_path {
+                if classpath_set.insert(cp.clone()) {
+                    classpath.push(cp);
+                }
+            }
+            if let Some(task) = resolved.native_task {
+                if seen_lib_dests.insert(task.dest.clone()) {
+                    lib_tasks.push(task);
+                }
+            }
+            if let Some(jar) = resolved.native_jar {
+                if seen_native_jars.insert(jar.clone()) {
+                    native_jars.push(jar);
+                }
+            }
+        }
+    }
+
+    // Legacy MC versions (e.g. 1.8.9) omit SLF4J and FastUtil, which modern Ornithe mods require.
+    for task in ornithe_missing_compat_tasks(instance.loader, &merged_lib_keys, &libraries_dir) {
+        let dest = task.dest.clone();
+        if seen_lib_dests.insert(dest.clone()) {
+            lib_tasks.push(task);
+        }
+        if classpath_set.insert(dest.clone()) {
+            classpath.push(dest);
         }
     }
 
@@ -779,5 +907,169 @@ mod tests {
         ]);
         assert!(rules_allow_os(Some(&arm_only), "linux", "arm64"));
         assert!(!rules_allow_os(Some(&arm_only), "linux", "x86_64"));
+    }
+
+    #[test]
+    fn natives_only_library_skips_base_jar_and_resolves_arch_classifier() {
+        let native_path =
+            "tv/twitch/twitch-platform/6.5/twitch-platform-6.5-natives-windows-64.jar";
+        let native_url = format!("https://libraries.minecraft.net/{native_path}");
+        let native_sha1 = "206c4ccaecdbcfd2a1631150c69a97bbc9c20c11";
+
+        for lib in [
+            json!({
+                "name": "tv.twitch:twitch-platform:6.5",
+                "natives": {
+                    "windows": "natives-windows-${arch}"
+                },
+                "downloads": {
+                    "classifiers": {
+                        "natives-windows-64": {
+                            "path": native_path,
+                            "sha1": native_sha1,
+                            "url": native_url
+                        }
+                    }
+                }
+            }),
+            json!({
+                "name": "tv.twitch:twitch-platform:6.5",
+                "natives": {
+                    "windows": "natives-windows-${arch}"
+                },
+                "downloads": {
+                    "artifact": null,
+                    "classifiers": {
+                        "natives-windows-64": {
+                            "path": native_path,
+                            "sha1": native_sha1,
+                            "url": native_url
+                        }
+                    }
+                }
+            }),
+        ] {
+            let resolved =
+                resolve_library_entry(&lib, Path::new("/libs"), "windows", "x86_64", "64", false)
+                    .expect("library should match windows");
+            assert!(resolved.artifact_task.is_none());
+            assert!(resolved.classpath_path.is_none());
+
+            let task = resolved
+                .native_task
+                .expect("64-bit native classifier should be queued");
+            assert_eq!(task.url, native_url);
+            assert_eq!(task.sha1.as_deref(), Some(native_sha1));
+            assert_eq!(task.dest, Path::new("/libs").join(native_path));
+            assert_eq!(resolved.native_jar, Some(Path::new("/libs").join(native_path)));
+        }
+
+        // Loader-style library without `downloads` should still synthesize Maven fallback URL.
+        let loader_lib = json!({
+            "name": "net.fabricmc:sponge-mixin:0.15.2+mixin.0.8.7",
+            "url": "https://maven.fabricmc.net/"
+        });
+        let resolved_loader = resolve_library_entry(
+            &loader_lib,
+            Path::new("/libs"),
+            "windows",
+            "x86_64",
+            "64",
+            false,
+        )
+        .expect("loader library should resolve");
+        let task = resolved_loader
+            .artifact_task
+            .expect("Maven fallback task should be created");
+        assert_eq!(
+            task.url,
+            "https://maven.fabricmc.net/net/fabricmc/sponge-mixin/0.15.2+mixin.0.8.7/sponge-mixin-0.15.2+mixin.0.8.7.jar"
+        );
+        assert_eq!(resolved_loader.classpath_path, Some(task.dest));
+    }
+
+    #[test]
+    fn injects_ornithe_compat_libs_only_when_missing() {
+        let libs_dir = Path::new("/libs");
+        let empty: HashSet<String> = HashSet::new();
+
+        let injected = ornithe_missing_compat_tasks(ModLoaderKind::Ornithe, &empty, libs_dir);
+        assert_eq!(injected.len(), 3);
+        assert_eq!(
+            injected[0].url,
+            "https://repo1.maven.org/maven2/org/slf4j/slf4j-api/2.0.17/slf4j-api-2.0.17.jar"
+        );
+        assert_eq!(
+            injected[0].dest,
+            libs_dir.join("org/slf4j/slf4j-api/2.0.17/slf4j-api-2.0.17.jar")
+        );
+        assert_eq!(
+            injected[1].url,
+            "https://repo1.maven.org/maven2/org/slf4j/slf4j-simple/2.0.17/slf4j-simple-2.0.17.jar"
+        );
+        assert_eq!(
+            injected[1].dest,
+            libs_dir.join("org/slf4j/slf4j-simple/2.0.17/slf4j-simple-2.0.17.jar")
+        );
+        assert_eq!(
+            injected[2].url,
+            "https://repo1.maven.org/maven2/it/unimi/dsi/fastutil/8.5.12/fastutil-8.5.12.jar"
+        );
+        assert_eq!(
+            injected[2].dest,
+            libs_dir.join("it/unimi/dsi/fastutil/8.5.12/fastutil-8.5.12.jar")
+        );
+
+        let mut with_fastutil_only = HashSet::new();
+        with_fastutil_only.insert("it.unimi.dsi:fastutil".to_string());
+        let slf4j_only =
+            ornithe_missing_compat_tasks(ModLoaderKind::Ornithe, &with_fastutil_only, libs_dir);
+        assert_eq!(slf4j_only.len(), 2);
+        assert!(slf4j_only.iter().all(|t| t.label.contains("slf4j")));
+
+        let mut with_both = HashSet::new();
+        with_both.insert("org.slf4j:slf4j-api".to_string());
+        with_both.insert("it.unimi.dsi:fastutil".to_string());
+        assert!(ornithe_missing_compat_tasks(ModLoaderKind::Ornithe, &with_both, libs_dir).is_empty());
+
+        assert!(ornithe_missing_compat_tasks(ModLoaderKind::Vanilla, &empty, libs_dir).is_empty());
+        assert!(ornithe_missing_compat_tasks(ModLoaderKind::Fabric, &empty, libs_dir).is_empty());
+    }
+
+    #[test]
+    fn loader_log4j_2_17_1_overrides_vanilla_2_0_beta9() {
+        let mut patch = crate::core::loaders::LoaderProfilePatch::default();
+        crate::core::loaders::ensure_ornithe_log4j_overrides(&mut patch);
+        let loader_lib_keys: HashSet<String> = patch
+            .libraries
+            .iter()
+            .filter_map(|lib| maven_artifact_key(&lib.name))
+            .collect();
+
+        for name in [
+            "org.apache.logging.log4j:log4j-api:2.0-beta9",
+            "org.apache.logging.log4j:log4j-core:2.0-beta9",
+        ] {
+            let lib = json!({ "name": name });
+            let overridden = lib
+                .get("name")
+                .and_then(|v| v.as_str())
+                .and_then(maven_artifact_key)
+                .map(|k| loader_lib_keys.contains(&k))
+                .unwrap_or(false);
+            assert!(overridden, "expected {name} to be overridden by loader");
+
+            let resolved = resolve_library_entry(
+                &lib,
+                Path::new("/libs"),
+                "windows",
+                "x86_64",
+                "64",
+                overridden,
+            )
+            .expect("library entry should evaluate");
+            assert!(resolved.artifact_task.is_none());
+            assert!(resolved.classpath_path.is_none());
+        }
     }
 }

@@ -8,6 +8,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::core::events::{DownloadProgressEvent, ProgressSink};
+use crate::core::loaders::ModLoaderKind;
 use crate::core::paths::AppPaths;
 use crate::error::{LauncherError, LauncherResult};
 
@@ -442,6 +443,18 @@ pub async fn download_adoptium_jre(
     Ok(installed)
 }
 
+/// Compute the effective minimum Java major version for an instance.
+///
+/// Vanilla legacy versions (e.g. 1.8.9) keep Java 8, while Ornithe instances
+/// enforce at least Java 17 so modern Ornithe mods (`legacy-lwjgl3`,
+/// `axolotlclient`, `argentum`) launch with Temurin 17+.
+pub fn required_java_for_loader(manifest_java_major: u32, loader: ModLoaderKind) -> u32 {
+    match loader {
+        ModLoaderKind::Ornithe => manifest_java_major.max(17),
+        _ => manifest_java_major,
+    }
+}
+
 pub async fn ensure_java_for_version(
     client: &reqwest::Client,
     paths: &AppPaths,
@@ -489,5 +502,14 @@ OpenJDK Runtime Environment (Temurin)(build 1.8.0_432-b06)"#;
 
         let j25 = r#"openjdk version "25.0.1" 2025-10-21"#;
         assert_eq!(parse_java_major_version(j25), Some((25, "25.0.1".into())));
+    }
+
+    #[test]
+    fn selects_java_17_for_ornithe_and_preserves_java_8_for_vanilla() {
+        assert_eq!(required_java_for_loader(8, ModLoaderKind::Vanilla), 8);
+        assert_eq!(required_java_for_loader(8, ModLoaderKind::Ornithe), 17);
+        assert_eq!(required_java_for_loader(21, ModLoaderKind::Ornithe), 21);
+        assert_eq!(required_java_for_loader(8, ModLoaderKind::Fabric), 8);
+        assert_eq!(required_java_for_loader(21, ModLoaderKind::Fabric), 21);
     }
 }

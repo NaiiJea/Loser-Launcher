@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { ChevronDown, ChevronUp, Play, Download, Loader2 } from 'lucide-react';
-import { api } from '../lib/tauri';
+import { ChevronDown, ChevronUp, Play, Download, Loader2, AlertCircle, X } from 'lucide-react';
+import { api, formatError } from '../lib/tauri';
 import { PackIcon } from '../components/PackIcon';
 import { getVersionThumbnail } from '../lib/versionThumbnails';
 import type {
@@ -38,6 +38,7 @@ export function PacksView({
   const [includeOptional, setIncludeOptional] = useState(true);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [installingIds, setInstallingIds] = useState<Set<string>>(new Set());
+  const [packErrors, setPackErrors] = useState<Record<string, string>>({});
 
   useEffect(() => {
     let cancelled = false;
@@ -58,12 +59,21 @@ export function PacksView({
     launchState.state === 'Downloading' || launchState.state === 'Running';
 
   const handleInstall = async (pack: SignaturePack) => {
+    setPackErrors((prev) => {
+      if (!(pack.id in prev)) return prev;
+      const next = { ...prev };
+      delete next[pack.id];
+      return next;
+    });
     setInstallingIds((prev) => new Set(prev).add(pack.id));
     try {
       const res = await api.installSignaturePack(pack.id, includeOptional);
       onInstalled(res.instance, res.skippedOptional.length);
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'INSTALL FAILED', 'error');
+      const message = formatError(err, 'Installation failed');
+      console.error(`[Signature Packs] Failed to install ${pack.id}:`, err);
+      setPackErrors((prev) => ({ ...prev, [pack.id]: message }));
+      onNotify(message, 'error');
     } finally {
       onPackInstallSettled(pack.id);
       setInstallingIds((prev) => {
@@ -222,6 +232,29 @@ export function PacksView({
                         </div>
                       )}
                     </div>
+
+                    {packErrors[pack.id] && (
+                      <div className="mt-3 flex items-start gap-2 rounded-lg border border-[#EF4444]/40 bg-[#EF4444]/10 px-3 py-2 text-[11px] text-red-200">
+                        <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#EF4444]" />
+                        <span className="min-w-0 flex-1 break-words font-mono-code leading-relaxed">
+                          {packErrors[pack.id]}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPackErrors((prev) => {
+                              const next = { ...prev };
+                              delete next[pack.id];
+                              return next;
+                            })
+                          }
+                          className="shrink-0 text-red-300/70 hover:text-red-100 cursor-pointer"
+                          aria-label="Dismiss error"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    )}
 
                     <div className="mt-4 pt-1">
                       {isInstalling ? (
