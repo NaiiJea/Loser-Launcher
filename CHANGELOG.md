@@ -1,53 +1,146 @@
 # Changelog
 
+All notable changes to **Loser Launcher** are documented in this file.
+
+This project follows the principles of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and uses [Semantic Versioning](https://semver.org/).
+
+---
+
 ## [Unreleased]
+
+_No unreleased changes documented._
+
+---
 
 ## [1.0.0-beta.2] - 2026-12-21
 
-### Security
+> **Security, stability, and architectural improvements**
+>
+> This release focuses on strengthening application security, improving launcher reliability, and simplifying the overall feature set.
 
-- Configure strict Content Security Policy (with `frame-ancestors 'none'`) in `tauri.conf.json`.
-- Replace raw OS command spawning (`rundll32`/`explorer`/`open`/`xdg-open`) with `tauri-plugin-opener`, strict URL parsing, instance directory canonicalization, and Java executable validation.
-- Upgrade `zip` crate from `2.6.1` to `9.10.0`.
+### 🔒 Security
 
-### Removed
+- Enforced a strict **Content Security Policy (CSP)** in `tauri.conf.json`, including `frame-ancestors 'none'`.
+- Replaced direct operating system command execution (`rundll32`, `explorer`, `open`, and `xdg-open`) with `tauri-plugin-opener`.
+- Strengthened input validation and execution safety through:
+  - Strict URL parsing.
+  - Instance directory canonicalization.
+  - Java executable validation.
+- Upgraded the `zip` crate from `2.6.1` to `9.10.0`.
 
-- Prune Bedrock UWP launcher, Discord RPC, 3D Skin Wardrobe (`skinview3d`), Screenshot Gallery, Resource/Shader drag-and-drop, Auto-Updater, Server Status/Quick-Play pingers, Forge/NeoForge stubs, multi-theme/pixel CSS overrides, and first-run setup screen.
+### 🛠️ Fixed
 
-### Fixed
+**Data Integrity & Persistence**
+- Hardened atomic JSON persistence for:
+  - `instances.json`
+  - `accounts.json`
+  - `settings.json`
+- Improved handling of temporary files during concurrent downloads.
+- Added automatic recovery for corrupted cached Mojang JSON files.
 
-- Harden atomic JSON persistence (`instances.json`, `accounts.json`, `settings.json`) and concurrent download temp files.
-- Deduplicate loader-overridden libraries on classpath and auto-recover corrupt cached Mojang JSONs.
-- Add `javaPathOverride` persistence, Adoptium JDK fallback, Windows `CREATE_NO_WINDOW`, and safe staging swap for managed Java runtimes.
-- Add double-launch race protection, child process reaping, and expanded token/Bearer redaction in console logs.
-- Add Microsoft login cancellation guard, Ornithe loader version picker, graceful optional pack mod skipping, and `ModBrowserView` race/slug fixes.
+**Java Runtime & Launching**
+- Deduplicated loader-overridden libraries on the Java classpath.
+- Added persistent `javaPathOverride` support.
+- Introduced an Adoptium JDK fallback.
+- Applied Windows `CREATE_NO_WINDOW` to prevent unwanted console windows.
+- Implemented safe staging and swapping for managed Java runtimes.
+- Added protection against simultaneous launch attempts.
+- Improved child process cleanup and reaping.
+
+**Authentication & Logging**
+- Expanded console log redaction to protect sensitive tokens and Bearer credentials.
+- Added a cancellation guard for Microsoft authentication.
+
+**Modding & User Interface**
+- Added an Ornithe loader version picker.
+- Improved handling of optional pack mods by gracefully skipping unavailable entries.
+- Resolved race conditions and slug-related issues in `ModBrowserView`.
+
+### 🗑️ Removed
+
+The following features and components were removed to reduce complexity and streamline the launcher:
+
+**Integrations & Services**
+- Bedrock UWP launcher.
+- Discord Rich Presence (RPC).
+- Automatic updater.
+- Server status monitoring and Quick-Play pingers.
+
+**Customization & Media**
+- 3D Skin Wardrobe (`skinview3d`).
+- Screenshot Gallery.
+- Resource pack and shader drag-and-drop functionality.
+- Multiple themes and pixel-style CSS overrides.
+
+**Launcher Components**
+- Forge and NeoForge implementation stubs.
+- First-run setup screen.
+
+---
 
 ## [0.2.2] - 2026-12-20
 
-### Changed
+### 🔄 Changed
 
-- Read the app version from Tauri in the title bar.
+- Updated the title bar to retrieve and display the application version directly from Tauri.
+
+---
 
 ## [0.2.1] - 2026-12-20
 
-### Changed
+### 🔄 Changed
 
-- Remove outer frames from menu views.
+- Removed unnecessary outer frames from menu views for a cleaner interface.
+
+---
 
 ## [0.2.0] - 2026-12-20
 
-- Add GitHub Releases updater.
-- Add update status to Settings.
-- Shorten project documentation.
+### ✨ Added
+
+- Integrated an updater powered by GitHub Releases.
+- Added update status information to the Settings interface.
+
+### 🔄 Changed
+
+- Simplified and shortened project documentation.
+
+---
 
 ## [0.1.0] - 2026-12-20
 
-- Add Java launcher, Microsoft sign-in, and four Modrinth packs.
-- Add Fabric and Ornithe profiles, Bedrock switching, skins, screenshots, and Discord presence.
-- Add themes, UI modes, server quick-join, and release workflows.
+> **Initial Release**
+>
+> The first release of Loser Launcher, introducing its core functionality and integrations.
 
-[Unreleased]: https://github.com/NaiiJea/Loser-Launcher/compare/v1.0.0-beta.2...HEAD
-[1.0.0-beta.2]: https://github.com/NaiiJea/Loser-Launcher/compare/v1.0.0-beta.1...v1.0.0-beta.2
-[0.2.2]: https://github.com/NaiiJea/Loser-Launcher/compare/v0.2.1...v0.2.2
-[0.2.1]: https://github.com/NaiiJea/Loser-Launcher/compare/v0.2.0...v0.2.1
-[0.2.0]: https://github.com/NaiiJea/Loser-Launcher/compare/v0.1.0...v0.2.0
+### ✨ Added
+
+**Core Launcher**
+- Java Edition launching functionality.
+- Microsoft account authentication.
+- Support for four Modrinth modpacks.
+
+**Modding & Compatibility**
+- Fabric profile support.
+- Ornithe profile support.
+- Bedrock Edition switching.
+
+**Customization & Media**
+- Skin management.
+- Screenshot functionality.
+- Customizable themes and interface modes.
+
+**Integrations & Infrastructure**
+- Discord Rich Presence.
+- Server Quick-Join functionality.
+- Automated release workflows.
+
+---
+
+## Release History
+
+For additional details, visit the [GitHub repository](https://github.com/NaiiJea/Loser-Launcher).
+
+---
+
+*Maintained by the Loser Launcher project.*
