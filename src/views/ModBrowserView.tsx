@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Search, Loader2, Trash2, Package, Check } from 'lucide-react';
+import { Search, Loader2, Trash2, Package, Check, Download } from 'lucide-react';
 import { api } from '../lib/tauri';
 import { BentoCard } from '../components/BentoCard';
 import type { InstalledMod, Instance, ModrinthModHit } from '../types/launcher';
@@ -270,7 +270,7 @@ export function ModBrowserView({
               </select>
             </div>
 
-            <div className="min-h-0 flex-1 overflow-y-auto divide-y divide-white/[0.05]">
+            <div className="min-h-0 flex-1 overflow-y-auto p-4">
               {searching ? (
                 <div className="flex h-full items-center justify-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
                   <Loader2 className="h-4 w-4 animate-spin text-white" />
@@ -281,59 +281,104 @@ export function ModBrowserView({
                   NO RESULTS
                 </div>
               ) : (
-                results.map((hit) => {
-                  const already = isModInstalled(hit);
-                  const installing = installingId === hit.projectId;
-                  return (
-                    <div
-                      key={hit.projectId}
-                      className="flex items-center gap-3.5 px-4 py-2.5 hover:bg-white/[0.03] transition-colors"
-                    >
-                      {hit.iconUrl ? (
-                        <img
-                          src={hit.iconUrl}
-                          alt=""
-                          className="h-9 w-9 shrink-0 rounded-[10px] border border-white/[0.10] bg-black/50 object-cover"
-                        />
-                      ) : (
-                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] border border-white/[0.10] bg-black/50 text-zinc-500">
-                          <Package className="h-4 w-4" />
-                        </div>
-                      )}
-
-                      <div className="min-w-0 flex-1 flex items-center gap-2.5">
-                        <span className="truncate text-[13px] font-semibold text-zinc-100">
-                          {hit.title}
-                        </span>
-                        <span className="hidden sm:inline shrink-0 text-[10px] font-medium text-zinc-500 tabular-nums">
-                          {formatDownloads(hit.downloads)}
-                        </span>
-                      </div>
-
-                      <button
-                        type="button"
-                        disabled={already || installing}
-                        onClick={() => handleInstall(hit)}
-                        className={`inline-flex h-7 w-[92px] shrink-0 items-center justify-center gap-1 rounded-[8px] text-[10px] font-bold uppercase tracking-wider transition-colors ${
-                          already
-                            ? 'bento-pill-accent cursor-default'
-                            : 'bento-btn-accent disabled:opacity-60 cursor-pointer'
-                        }`}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                  {results.map((hit) => {
+                    const already = isModInstalled(hit);
+                    const installing = installingId === hit.projectId;
+                    return (
+                      <article
+                        key={hit.projectId}
+                        className="group flex min-w-0 flex-col overflow-hidden rounded-[16px] border border-white/[0.08] bg-[#0c0c0f]/80 transition-all duration-150 hover:border-white/[0.22] hover:bg-[#101014]/90"
                       >
-                        {installing ? (
-                          <Loader2 className="h-3 w-3 animate-spin" />
-                        ) : already ? (
-                          <>
-                            <Check className="h-3 w-3 text-[#34d399]" />
-                            INSTALLED
-                          </>
-                        ) : (
-                          'INSTALL'
-                        )}
-                      </button>
-                    </div>
-                  );
-                })
+                        {/* Header strip: centered icon over softly blurred darkened copy */}
+                        <div className="relative flex h-[92px] w-full shrink-0 items-center justify-center overflow-hidden bg-[#08080a]">
+                          {hit.iconUrl ? (
+                            <>
+                              <img
+                                src={hit.iconUrl}
+                                alt=""
+                                aria-hidden="true"
+                                className="pointer-events-none absolute inset-0 h-full w-full scale-150 object-cover blur-2xl opacity-45 brightness-50 saturate-125 transition-transform duration-300 group-hover:scale-[1.65]"
+                              />
+                              <div
+                                aria-hidden="true"
+                                className="pointer-events-none absolute inset-0"
+                                style={{
+                                  background:
+                                    'linear-gradient(180deg, rgba(12,12,15,0.12) 0%, rgba(12,12,15,0.72) 100%)',
+                                }}
+                              />
+                              <img
+                                src={hit.iconUrl}
+                                alt=""
+                                className="relative z-10 h-12 w-12 shrink-0 rounded-[12px] border border-white/[0.16] bg-black/50 object-cover shadow-[0_8px_24px_rgba(0,0,0,0.6)]"
+                              />
+                            </>
+                          ) : (
+                            <>
+                              <div
+                                aria-hidden="true"
+                                className="pointer-events-none absolute inset-0"
+                                style={{
+                                  background:
+                                    'radial-gradient(circle at 50% 40%, rgba(255,255,255,0.08) 0%, rgba(8,8,10,0.95) 75%)',
+                                }}
+                              />
+                              <div className="relative z-10 flex h-12 w-12 shrink-0 items-center justify-center rounded-[12px] border border-white/[0.12] bg-white/[0.04] text-zinc-400">
+                                <Package className="h-5 w-5" strokeWidth={1.6} />
+                              </div>
+                            </>
+                          )}
+                        </div>
+
+                        {/* Body */}
+                        <div className="flex min-w-0 flex-1 flex-col justify-between gap-3 p-3.5">
+                          <div className="min-w-0">
+                            <h3 className="truncate text-[14px] font-bold tracking-tight text-white leading-snug">
+                              {hit.title}
+                            </h3>
+                            <div className="mt-0.5 truncate text-[11px] font-medium text-zinc-400">
+                              {hit.author}
+                            </div>
+                            <p className="mt-2 line-clamp-2 min-h-[34px] text-[11.5px] leading-relaxed text-zinc-400/90">
+                              {hit.description}
+                            </p>
+                          </div>
+
+                          {/* Footer: Downloads + compact Install / Installed pill */}
+                          <div className="flex items-center justify-between gap-2 border-t border-white/[0.06] pt-2.5">
+                            <span className="inline-flex min-w-0 items-center gap-1 text-[11px] font-medium text-zinc-400 tabular-nums">
+                              <Download className="h-3 w-3 shrink-0 text-zinc-500" />
+                              <span className="truncate">{formatDownloads(hit.downloads)}</span>
+                            </span>
+
+                            <button
+                              type="button"
+                              disabled={already || installing}
+                              onClick={() => handleInstall(hit)}
+                              className={`inline-flex h-7 shrink-0 items-center justify-center gap-1 rounded-full px-3 text-[10.5px] font-bold tracking-[0.02em] transition-colors ${
+                                already
+                                  ? 'bento-pill-accent cursor-default'
+                                  : 'bento-btn-accent disabled:opacity-60 cursor-pointer'
+                              }`}
+                            >
+                              {installing ? (
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                              ) : already ? (
+                                <>
+                                  <Check className="h-3 w-3 text-[#34d399]" />
+                                  Installed
+                                </>
+                              ) : (
+                                'Install'
+                              )}
+                            </button>
+                          </div>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
               )}
             </div>
           </>

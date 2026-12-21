@@ -32,6 +32,8 @@ const USER_AGENT: &str = concat!(
 struct RawSignatureMod {
     slug: String,
     required: bool,
+    #[serde(default, alias = "versionPin")]
+    version_pin: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -41,6 +43,8 @@ struct RawSignaturePack {
     tag: String,
     mc_version: String,
     loader: String,
+    #[serde(default, alias = "javaMajor")]
+    java_major: Option<u32>,
     recommended_ram_mb: u32,
     mods: Vec<RawSignatureMod>,
 }
@@ -50,6 +54,8 @@ struct RawSignaturePack {
 pub struct SignatureModSpec {
     pub slug: String,
     pub required: bool,
+    #[serde(default)]
+    pub version_pin: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -60,6 +66,8 @@ pub struct SignaturePack {
     pub tag: String,
     pub mc_version: String,
     pub loader: String,
+    #[serde(default)]
+    pub java_major: Option<u32>,
     pub recommended_ram_mb: u32,
     pub mods: Vec<SignatureModSpec>,
 }
@@ -89,6 +97,8 @@ struct ModQueueEntry {
     id_or_slug: String,
     /// Optional pinned version_id from a required dependency entry
     version_id: Option<String>,
+    /// Optional pinned version_number from signature_packs.json
+    version_pin: Option<String>,
     /// Display label for progress UI
     label: String,
     /// Parent mod slug/label if this entry was queued as a transitive dependency
@@ -112,6 +122,7 @@ pub fn load_signature_packs() -> LauncherResult<Vec<SignaturePack>> {
             tag: p.tag,
             mc_version: p.mc_version,
             loader: p.loader,
+            java_major: p.java_major,
             recommended_ram_mb: p.recommended_ram_mb,
             mods: p
                 .mods
@@ -119,6 +130,7 @@ pub fn load_signature_packs() -> LauncherResult<Vec<SignaturePack>> {
                 .map(|m| SignatureModSpec {
                     slug: m.slug,
                     required: m.required,
+                    version_pin: m.version_pin,
                 })
                 .collect(),
         })
@@ -153,6 +165,39 @@ pub fn format_mod_context(label: &str, required_by: Option<&str>) -> String {
         Some(parent) => format!("{label} (required by {parent})"),
         None => label.to_string(),
     }
+}
+
+/// Returns true when a Modrinth version JSON explicitly declares support for `mc_version`.
+pub fn version_supports_game_version(version_json: &Value, mc_version: &str) -> bool {
+    let target = mc_version.trim();
+    if target.is_empty() {
+        return true;
+    }
+    version_json
+        .get("game_versions")
+        .and_then(|g| g.as_array())
+        .is_some_and(|arr| {
+            arr.iter()
+                .filter_map(|item| item.as_str())
+                .any(|s| s.trim().eq_ignore_ascii_case(target))
+        })
+}
+
+/// Returns true when a Modrinth version JSON matches a pinned `version_number` or version `id`.
+pub fn version_matches_pin(version_json: &Value, pin: &str) -> bool {
+    let target = pin.trim();
+    if target.is_empty() {
+        return true;
+    }
+    let matches_number = version_json
+        .get("version_number")
+        .and_then(|v| v.as_str())
+        .is_some_and(|s| s.trim().eq_ignore_ascii_case(target));
+    let matches_id = version_json
+        .get("id")
+        .and_then(|v| v.as_str())
+        .is_some_and(|s| s.trim().eq_ignore_ascii_case(target));
+    matches_number || matches_id
 }
 
 /// Selects the first version tagged with the exact requested loader when available,
@@ -207,7 +252,9 @@ async fn resolve_modrinth_version(
     mc_version: &str,
     loader_slug: &str,
 ) -> LauncherResult<Option<Value>> {
-    // If a dependency pinned an exact version_id, try fetching it first.
+    // If a dependency pinned an exact version_id, try fetching it first — but only accept it
+    // if its game_versions explicitly includes the target mc_version (prevents leaking
+    // incompatible alpha/1.13/1.14 OSL jars into Ornithe 1.8.9).
     if let Some(vid) = entry.version_id.as_deref() {
         let res = client
             .get(format!(
@@ -218,7 +265,15 @@ async fn resolve_modrinth_version(
             .send()
             .await?;
         if res.status().is_success() {
-            return Ok(Some(res.json::<Value>().await?));
+            let candidate: Value = res.json::<Value>().await?;
+            if version_supports_game_version(&candidate, mc_version)
+                && entry
+                    .version_pin
+                    .as_deref()
+                    .is_none_or(|pin| version_matches_pin(&candidate, pin))
+            {
+                return Ok(Some(candidate));
+            }
         }
     }
 
@@ -254,7 +309,21 @@ async fn resolve_modrinth_version(
                 entry.display_context()
             )));
         }
-        let versions: Vec<Value> = res.json().await?;
+        let versions: Vec<Value> = res
+            .json::<Value>()
+            .await?
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|v| version_supports_game_version(v, mc_version))
+            .filter(|v| {
+                entry
+                    .version_pin
+                    .as_deref()
+                    .is_none_or(|pin| version_matches_pin(v, pin))
+            })
+            .collect();
         if let Some(selected) = select_preferred_version(versions, loader_slug) {
             return Ok(Some(selected));
         }
@@ -438,6 +507,7 @@ pub async fn install_signature_pack(
                 width: Some(1280),
                 height: Some(720),
                 signature_pack_id: Some(pack.id.clone()),
+                java_major_override: pack.java_major,
             })?;
             (inst, true)
         }
@@ -463,6 +533,7 @@ pub async fn install_signature_pack(
                 queue.push_back(ModQueueEntry {
                     id_or_slug: m.slug.clone(),
                     version_id: None,
+                    version_pin: m.version_pin.clone(),
                     label: m.slug.clone(),
                     required_by: None,
                     required: m.required,
@@ -670,6 +741,7 @@ pub async fn install_signature_pack(
                 queue.push_back(ModQueueEntry {
                     id_or_slug: lookup.clone(),
                     version_id: dep_vid,
+                    version_pin: None,
                     label: format!("dep:{lookup}"),
                     required_by: Some(entry.label.clone()),
                     required: entry.required,
@@ -707,13 +779,58 @@ mod tests {
         assert_eq!(packs[0].id, "loser-pvp-1-8-9");
         assert_eq!(packs[0].loader, "ornithe");
         assert_eq!(packs[0].mc_version, "1.8.9");
+        assert_eq!(packs[0].java_major, Some(17));
         assert!(packs[0]
             .mods
             .iter()
-            .any(|m| m.slug == "legacy-lwjgl3" && m.required));
+            .any(|m| m.slug == "moehreag-legacy-lwjgl3" && m.required));
+        assert!(packs[0].mods.iter().any(|m| m.slug == "osl" && m.required));
+        assert!(packs[0]
+            .mods
+            .iter()
+            .any(|m| m.slug == "argentum" && !m.required));
         assert_eq!(packs[1].id, "loser-modern-pvp");
+        assert_eq!(packs[1].java_major, Some(21));
         assert_eq!(packs[2].id, "loser-smp-plus");
+        assert_eq!(packs[2].java_major, Some(25));
+        assert!(packs[2].mods.iter().any(|m| {
+            m.slug == "lithium" && m.version_pin.as_deref() == Some("mc26.4-0.27.1-fabric")
+        }));
+        assert!(!packs[2].mods.iter().any(|m| m.slug == "e4mc"));
         assert_eq!(packs[3].id, "loser-lite");
+        assert_eq!(packs[3].java_major, Some(25));
+        assert!(packs[3].mods.iter().any(|m| {
+            m.slug == "lithium" && m.version_pin.as_deref() == Some("mc26.4-0.27.1-fabric")
+        }));
+    }
+
+    #[test]
+    fn filters_versions_by_game_version_and_pin() {
+        let v_189 = json!({
+            "id": "v189",
+            "version_number": "1.0.0",
+            "game_versions": ["1.8.9"]
+        });
+        let v_114 = json!({
+            "id": "v114",
+            "version_number": "1.0.0",
+            "game_versions": ["1.14.4"]
+        });
+        assert!(version_supports_game_version(&v_189, "1.8.9"));
+        assert!(!version_supports_game_version(&v_114, "1.8.9"));
+
+        let lith_ok = json!({
+            "id": "lith1",
+            "version_number": "mc26.4-0.27.1-fabric",
+            "game_versions": ["26.4.1"]
+        });
+        let lith_bad = json!({
+            "id": "lith0",
+            "version_number": "mc26.4-0.27.0-fabric",
+            "game_versions": ["26.4.1"]
+        });
+        assert!(version_matches_pin(&lith_ok, "mc26.4-0.27.1-fabric"));
+        assert!(!version_matches_pin(&lith_bad, "mc26.4-0.27.1-fabric"));
     }
 
     #[test]

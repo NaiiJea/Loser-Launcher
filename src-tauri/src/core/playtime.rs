@@ -75,6 +75,7 @@ mod tests {
                 width: None,
                 height: None,
                 signature_pack_id: None,
+                java_major_override: None,
             })
             .unwrap();
 

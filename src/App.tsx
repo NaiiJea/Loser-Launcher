@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, AlertCircle, X } from 'lucide-react';
-import { Sidebar } from './components/Sidebar';
 import { TitleBar } from './components/TitleBar';
 import { InstanceModal } from './components/InstanceModal';
 import { MicrosoftLoginModal } from './components/MicrosoftLoginModal';
@@ -327,60 +326,53 @@ export function App() {
   return (
     <div className="bento-backdrop relative flex h-screen w-screen flex-col overflow-hidden text-zinc-100">
       <TitleBar
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
+        accounts={accounts}
+        activeAccount={activeAccount}
+        onSwitchAccount={handleSwitchAccount}
+        onOpenMsLogin={() => {
+          setMsError(null);
+          setMsModalOpen(true);
+        }}
         launchState={launchState}
         downloadProgress={downloadProgress}
         packProgress={packProgress}
-        onSelectTab={setActiveTab}
+        errorCount={errorCount}
         onOpenPalette={() => setPaletteOpen(true)}
       />
 
-      <div className="relative z-10 flex min-h-0 flex-1 gap-3 px-3 pb-3 pt-1 overflow-hidden">
-        {/* Detached Floating Monochrome Glass Rail */}
-        <Sidebar
-          activeTab={activeTab}
-          onSelectTab={setActiveTab}
-          accounts={accounts}
-          activeAccount={activeAccount}
-          onSwitchAccount={handleSwitchAccount}
-          onOpenMsLogin={() => {
-            setMsError(null);
-            setMsModalOpen(true);
-          }}
-          launchState={launchState}
-          errorCount={errorCount}
-        />
-
-        {/* Main Bento Canvas */}
-        <main className="min-h-0 min-w-0 flex-1 overflow-hidden">
-          {activeTab === 'home' && (
-            <HomeView
-              instances={instances}
-              selectedInstance={selectedInstance}
-              accounts={accounts}
-              activeAccount={activeAccount}
-              packs={packs}
-              installingPackIds={installingPackIds}
-              packProgress={packProgress}
-              logs={logs}
-              onSelectInstance={setSelectedId}
-              onSwitchAccount={handleSwitchAccount}
-              onOpenMsLogin={() => {
-                setMsError(null);
-                setMsModalOpen(true);
-              }}
-              onNewInstance={() => {
-                setEditingInstance(null);
-                setModalOpen(true);
-              }}
-              onInstallPack={(pack) => handleInstallPack(pack, true)}
-              onLaunch={handleLaunch}
-              onKill={handleKill}
-              onOpenFolder={handleOpenFolder}
-              launchState={launchState}
-              downloadProgress={downloadProgress}
-              onNavigate={setActiveTab}
-            />
-          )}
+      {/* Full-bleed Home Canvas / Padded View Canvas for other tabs */}
+      <main
+        className={`relative z-10 min-h-0 min-w-0 flex-1 overflow-hidden ${
+          activeTab === 'home' ? '' : 'px-4 pb-4 pt-16'
+        }`}
+      >
+        {activeTab === 'home' && (
+          <HomeView
+            instances={instances}
+            selectedInstance={selectedInstance}
+            packs={packs}
+            installingPackIds={installingPackIds}
+            packProgress={packProgress}
+            onSelectInstance={setSelectedId}
+            onNewInstance={() => {
+              setEditingInstance(null);
+              setModalOpen(true);
+            }}
+            onEditInstance={(inst) => {
+              setEditingInstance(inst);
+              setModalOpen(true);
+            }}
+            onInstallPack={(pack) => handleInstallPack(pack, true)}
+            onLaunch={handleLaunch}
+            onKill={handleKill}
+            onOpenFolder={handleOpenFolder}
+            launchState={launchState}
+            downloadProgress={downloadProgress}
+            onNavigate={setActiveTab}
+          />
+        )}
 
           {activeTab === 'packs' && (
             <PacksView
@@ -450,8 +442,7 @@ export function App() {
               onNotify={notify}
             />
           )}
-        </main>
-      </div>
+      </main>
 
       <InstanceModal
         open={modalOpen}

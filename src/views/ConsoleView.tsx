@@ -22,18 +22,16 @@ export function ConsoleView({
 }: ConsoleViewProps) {
   return (
     <BentoCard className="flex h-full w-full min-w-0 flex-col overflow-hidden">
-      <div className="flex shrink-0 items-center justify-between border-b border-white/[0.09] px-5 py-3">
+      <div className="flex shrink-0 items-center justify-between border-b border-white/[0.07] px-5 py-3.5">
         <div className="flex items-center gap-2.5">
-          <h1 className="text-[13.5px] font-bold uppercase tracking-[0.16em] text-white">
-            CONSOLE
-          </h1>
+          <h1 className="text-[16px] font-bold tracking-tight text-white">Console</h1>
           <span
-            className={`inline-flex items-center gap-1.5 rounded-[6px] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider ${
+            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
               launchState.state === 'Running' || launchState.state === 'Downloading'
-                ? 'bento-pill-accent'
+                ? 'bg-white/[0.1] text-white'
                 : launchState.state === 'Crashed'
-                  ? 'border border-red-500/40 bg-red-500/15 text-red-300'
-                  : 'bg-white/[0.06] text-zinc-400'
+                  ? 'bg-red-500/15 text-red-300'
+                  : 'bg-white/[0.05] text-zinc-400'
             }`}
           >
             <span
@@ -44,7 +42,7 @@ export function ConsoleView({
                     ? 'bg-[#fbbf24] animate-pulse'
                     : launchState.state === 'Crashed'
                       ? 'bg-[#f87171]'
-                      : 'border border-zinc-500 bg-transparent'
+                      : 'bg-zinc-500'
               }`}
             />
             {launchState.state}
@@ -55,10 +53,10 @@ export function ConsoleView({
           <button
             type="button"
             onClick={onKill}
-            className="inline-flex h-7 items-center gap-1.5 rounded-[8px] border border-red-500/45 bg-red-500/20 px-3 text-[10px] font-bold uppercase tracking-wider text-red-200 hover:bg-red-500/30 cursor-pointer"
+            className="inline-flex h-7 items-center gap-1.5 rounded-[8px] border border-red-500/40 bg-red-500/15 px-3 text-[11px] font-semibold text-red-200 hover:bg-red-500/25 transition-colors cursor-pointer"
           >
             <Square className="h-2.5 w-2.5 fill-current" />
-            STOP
+            Stop
           </button>
         )}
       </div>
