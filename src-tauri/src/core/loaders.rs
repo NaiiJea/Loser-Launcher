@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -5,6 +7,11 @@ use serde_json::Value;
 use crate::error::{LauncherError, LauncherResult};
 
 const USER_AGENT: &str = concat!("LoserLauncher/", env!("CARGO_PKG_VERSION"));
+const MAVEN_CENTRAL_BASE: &str = "https://repo1.maven.org/maven2";
+const ORNITHE_LOG4J_COORDS: [&str; 2] = [
+    "org.apache.logging.log4j:log4j-api:2.17.1",
+    "org.apache.logging.log4j:log4j-core:2.17.1",
+];
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 pub enum ModLoaderKind {
@@ -272,7 +279,44 @@ impl ModLoader for FabricLoader {
     }
 }
 
-/// Ornithe MC Meta API v3 implementation.
+/// Ensure Ornithe profiles include Log4j 2.17.1 (`log4j-api` & `log4j-core`) so
+/// `maven_artifact_key` deduplication cleanly overrides vanilla 1.8.9's `2.0-beta9`.
+pub fn ensure_ornithe_log4j_overrides(patch: &mut LoaderProfilePatch) {
+    let mut existing: HashSet<String> = patch
+        .libraries
+        .iter()
+        .filter_map(|lib| maven_artifact_key(&lib.name))
+        .collect();
+
+    for coord in ORNITHE_LOG4J_COORDS {
+        let Some(key) = maven_artifact_key(coord) else {
+            continue;
+        };
+        if !existing.insert(key) {
+            continue;
+        }
+        if let Ok(rel_path) = maven_coord_to_path(coord) {
+            patch.libraries.push(LoaderLibrary {
+                name: coord.to_string(),
+                url: format!("{MAVEN_CENTRAL_BASE}/{rel_path}"),
+                path: rel_path,
+                sha1: None,
+            });
+        }
+    }
+}
+
+/// Generate Ornithe Meta API game version candidates.
+/// Legacy versions such as `1.8.9` are split into client/server variants (`1.8.9-client`).
+pub fn ornithe_game_version_candidates(mc_version: &str) -> Vec<String> {
+    let trimmed = mc_version.trim();
+    if trimmed.ends_with("-client") || trimmed.ends_with("-server") {
+        return vec![trimmed.to_string()];
+    }
+    vec![trimmed.to_string(), format!("{trimmed}-client")]
+}
+
+/// Ornithe MC Meta API implementation with `-client` suffix and v3 endpoint fallback.
 pub struct OrnitheLoader;
 
 #[async_trait]
@@ -286,20 +330,45 @@ impl ModLoader for OrnitheLoader {
         client: &reqwest::Client,
         mc_version: &str,
     ) -> LauncherResult<Vec<LoaderVersionInfo>> {
-        let url = format!(
-            "https://meta.ornithemc.net/v3/versions/fabric-loader/{}",
-            urlencoding::encode(mc_version)
-        );
-        let data: Vec<Value> = client
-            .get(&url)
-            .header("User-Agent", USER_AGENT)
-            .send()
-            .await?
-            .error_for_status()?
-            .json()
-            .await?;
-
-        Ok(parse_fabric_style_versions(data))
+        let mut last_err: Option<LauncherError> = None;
+        for candidate in ornithe_game_version_candidates(mc_version) {
+            let encoded = urlencoding::encode(&candidate);
+            let urls = [
+                format!("https://meta.ornithemc.net/v3/versions/fabric-loader/{encoded}"),
+                format!("https://meta.ornithemc.net/v3/versions/gen2/fabric-loader/{encoded}"),
+                format!("https://meta.ornithemc.net/v3/versions/loader/{encoded}"),
+            ];
+            for url in urls {
+                let res = match client.get(&url).header("User-Agent", USER_AGENT).send().await {
+                    Ok(r) => r,
+                    Err(e) => {
+                        last_err = Some(LauncherError::Http(e));
+                        continue;
+                    }
+                };
+                let status = res.status();
+                if status == reqwest::StatusCode::NOT_FOUND
+                    || status == reqwest::StatusCode::BAD_REQUEST
+                {
+                    continue;
+                }
+                if !status.is_success() {
+                    last_err = Some(LauncherError::Process(format!(
+                        "Ornithe meta API returned HTTP {status} for {url}"
+                    )));
+                    continue;
+                }
+                let data: Vec<Value> = res.json().await?;
+                let parsed = parse_fabric_style_versions(data);
+                if !parsed.is_empty() {
+                    return Ok(parsed);
+                }
+            }
+        }
+        if let Some(err) = last_err {
+            return Err(err);
+        }
+        Ok(vec![])
     }
 
     async fn resolve_profile(
@@ -310,21 +379,52 @@ impl ModLoader for OrnitheLoader {
     ) -> LauncherResult<LoaderProfilePatch> {
         let resolved_version =
             resolve_loader_version_pick(self, client, mc_version, loader_version).await?;
-        let profile_url = format!(
-            "https://meta.ornithemc.net/v3/versions/fabric-loader/{}/{}/profile/json",
-            urlencoding::encode(mc_version),
-            urlencoding::encode(&resolved_version)
-        );
-        let profile: Value = client
-            .get(&profile_url)
-            .header("User-Agent", USER_AGENT)
-            .send()
-            .await?
-            .error_for_status()?
-            .json()
-            .await?;
-
-        parse_fabric_style_profile(&profile, "https://maven.ornithemc.net/releases/")
+        let encoded_loader = urlencoding::encode(&resolved_version);
+        let mut last_detail = format!("no matching endpoint for {mc_version} / {resolved_version}");
+        for candidate in ornithe_game_version_candidates(mc_version) {
+            let encoded = urlencoding::encode(&candidate);
+            let urls = [
+                format!(
+                    "https://meta.ornithemc.net/v3/versions/fabric-loader/{encoded}/{encoded_loader}/profile/json"
+                ),
+                format!(
+                    "https://meta.ornithemc.net/v3/versions/gen2/fabric-loader/{encoded}/{encoded_loader}/profile/json"
+                ),
+                format!(
+                    "https://meta.ornithemc.net/v3/versions/loader/{encoded}/{encoded_loader}/profile/json"
+                ),
+            ];
+            for url in urls {
+                let res = match client.get(&url).header("User-Agent", USER_AGENT).send().await {
+                    Ok(r) => r,
+                    Err(e) => {
+                        last_detail = format!("{url}: {e}");
+                        continue;
+                    }
+                };
+                let status = res.status();
+                if status == reqwest::StatusCode::NOT_FOUND
+                    || status == reqwest::StatusCode::BAD_REQUEST
+                {
+                    last_detail = format!("{url} returned HTTP {status}");
+                    continue;
+                }
+                if !status.is_success() {
+                    last_detail = format!("{url} returned HTTP {status}");
+                    continue;
+                }
+                let profile: Value = res.json().await?;
+                let mut patch = parse_fabric_style_profile(
+                    &profile,
+                    "https://maven.ornithemc.net/releases/",
+                )?;
+                ensure_ornithe_log4j_overrides(&mut patch);
+                return Ok(patch);
+            }
+        }
+        Err(LauncherError::NotFound(format!(
+            "Failed to resolve Ornithe profile JSON for Minecraft {mc_version} (loader {resolved_version}): {last_detail}"
+        )))
     }
 }
 
@@ -379,5 +479,44 @@ mod tests {
         assert_eq!(get_loader(ModLoaderKind::Vanilla).kind(), ModLoaderKind::Vanilla);
         assert_eq!(get_loader(ModLoaderKind::Fabric).kind(), ModLoaderKind::Fabric);
         assert_eq!(get_loader(ModLoaderKind::Ornithe).kind(), ModLoaderKind::Ornithe);
+    }
+
+    #[test]
+    fn ornithe_candidates_include_client_suffix() {
+        assert_eq!(
+            ornithe_game_version_candidates("1.8.9"),
+            vec!["1.8.9".to_string(), "1.8.9-client".to_string()]
+        );
+        assert_eq!(
+            ornithe_game_version_candidates("1.8.9-client"),
+            vec!["1.8.9-client".to_string()]
+        );
+    }
+
+    #[test]
+    fn ornithe_profile_adds_log4j_2_17_1_without_duplicating() {
+        let mut patch = LoaderProfilePatch::default();
+        ensure_ornithe_log4j_overrides(&mut patch);
+        assert_eq!(patch.libraries.len(), 2);
+        assert_eq!(
+            patch.libraries[0].name,
+            "org.apache.logging.log4j:log4j-api:2.17.1"
+        );
+        assert_eq!(
+            patch.libraries[0].url,
+            "https://repo1.maven.org/maven2/org/apache/logging/log4j/log4j-api/2.17.1/log4j-api-2.17.1.jar"
+        );
+        assert_eq!(
+            patch.libraries[1].name,
+            "org.apache.logging.log4j:log4j-core:2.17.1"
+        );
+        assert_eq!(
+            patch.libraries[1].url,
+            "https://repo1.maven.org/maven2/org/apache/logging/log4j/log4j-core/2.17.1/log4j-core-2.17.1.jar"
+        );
+
+        // Calling again must not duplicate either artifact.
+        ensure_ornithe_log4j_overrides(&mut patch);
+        assert_eq!(patch.libraries.len(), 2);
     }
 }

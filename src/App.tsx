@@ -10,7 +10,7 @@ import { InstancesView } from './views/InstancesView';
 import { ModBrowserView } from './views/ModBrowserView';
 import { ConsoleView } from './views/ConsoleView';
 import { SettingsView } from './views/SettingsView';
-import { api, DEFAULT_SETTINGS } from './lib/tauri';
+import { api, DEFAULT_SETTINGS, formatError } from './lib/tauri';
 import type {
   Account,
   ConsoleLogEvent,
@@ -197,7 +197,7 @@ export function App() {
       await refreshAccounts();
       notify(`${switched.username}`);
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'FAILED', 'error');
+      notify(formatError(err, 'FAILED'), 'error');
     }
   };
 
@@ -224,7 +224,7 @@ export function App() {
       await refreshInstances();
       notify(`DELETED ${inst.name}`);
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'FAILED', 'error');
+      notify(formatError(err, 'FAILED'), 'error');
     }
   };
 
@@ -235,7 +235,7 @@ export function App() {
     try {
       await api.launchInstance(id);
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'LAUNCH FAILED', 'error');
+      notify(formatError(err, 'LAUNCH FAILED'), 'error');
     }
   };
 
@@ -243,7 +243,7 @@ export function App() {
     try {
       await api.killInstance();
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'FAILED', 'error');
+      notify(formatError(err, 'FAILED'), 'error');
     }
   };
 
@@ -251,7 +251,7 @@ export function App() {
     try {
       await api.openInstanceFolder(id);
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'FAILED', 'error');
+      notify(formatError(err, 'FAILED'), 'error');
     }
   };
 
@@ -260,7 +260,7 @@ export function App() {
       await api.clearConsoleHistory();
       setLogs([]);
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'FAILED', 'error');
+      notify(formatError(err, 'FAILED'), 'error');
     }
   };
 

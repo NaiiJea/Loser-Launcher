@@ -37,6 +37,17 @@ pub struct ModrinthSearchResponse {
     pub limit: u64,
 }
 
+pub fn loader_query_candidates(loader: &str) -> Vec<Vec<String>> {
+    let lower = loader.trim().to_lowercase();
+    if lower.is_empty() || lower == "vanilla" {
+        return vec![vec![]];
+    }
+    if lower == "ornithe" {
+        return vec![vec!["ornithe".into()], vec!["ornithe".into(), "fabric".into()]];
+    }
+    vec![vec![lower]]
+}
+
 pub fn sanitize_sort(sort: &str) -> &'static str {
     match sort.trim().to_lowercase().as_str() {
         "downloads" => "downloads",
@@ -150,27 +161,48 @@ pub async fn install_mod_to_instance(
     loader: &str,
     game_dir: &Path,
 ) -> LauncherResult<InstalledMod> {
-    let loader_lower = loader.trim().to_lowercase();
-    let mut url = client
-        .get(format!(
-            "{MODRINTH_API_BASE}/project/{}/version",
-            urlencoding::encode(project_id)
-        ))
-        .header("User-Agent", USER_AGENT)
-        .query(&[("game_versions", serde_json::to_string(&vec![mc_version])?)]);
+    let endpoint = format!(
+        "{MODRINTH_API_BASE}/project/{}/version",
+        urlencoding::encode(project_id)
+    );
+    let game_versions_param = serde_json::to_string(&vec![mc_version])?;
+    let mut selected_opt: Option<Value> = None;
 
-    if !loader_lower.is_empty() && loader_lower != "vanilla" {
-        url = url.query(&[("loaders", serde_json::to_string(&vec![loader_lower])?)]);
+    for loaders_candidate in loader_query_candidates(loader) {
+        let mut req = client
+            .get(&endpoint)
+            .header("User-Agent", USER_AGENT)
+            .query(&[("game_versions", game_versions_param.as_str())]);
+
+        let loaders_param = if !loaders_candidate.is_empty() {
+            Some(serde_json::to_string(&loaders_candidate)?)
+        } else {
+            None
+        };
+        if let Some(ref lp) = loaders_param {
+            req = req.query(&[("loaders", lp.as_str())]);
+        }
+
+        let res = req.send().await?;
+        if res.status() == reqwest::StatusCode::NOT_FOUND {
+            return Err(LauncherError::NotFound(format!(
+                "Modrinth project '{project_id}' was not found"
+            )));
+        }
+        let status = res.status();
+        if !status.is_success() {
+            return Err(LauncherError::Process(format!(
+                "Modrinth API returned HTTP {status} for '{project_id}'"
+            )));
+        }
+        let versions: Vec<Value> = res.json().await?;
+        if let Some(first) = versions.into_iter().next() {
+            selected_opt = Some(first);
+            break;
+        }
     }
 
-    let res = url.send().await?;
-    if res.status() == reqwest::StatusCode::NOT_FOUND {
-        return Err(LauncherError::NotFound(format!(
-            "Modrinth project '{project_id}' was not found"
-        )));
-    }
-    let versions: Vec<Value> = res.error_for_status()?.json().await?;
-    let selected = versions.first().ok_or_else(|| {
+    let selected = selected_opt.ok_or_else(|| {
         LauncherError::NotFound(format!(
             "No compatible version of '{project_id}' found for Minecraft {mc_version} ({loader})"
         ))
@@ -239,5 +271,21 @@ mod tests {
         assert_eq!(sanitize_sort("downloads"), "downloads");
         assert_eq!(sanitize_sort("UPDATED"), "updated");
         assert_eq!(sanitize_sort("bogus"), "relevance");
+    }
+
+    #[test]
+    fn ornithe_queries_fallback_to_fabric() {
+        assert_eq!(
+            loader_query_candidates("ornithe"),
+            vec![
+                vec!["ornithe".to_string()],
+                vec!["ornithe".to_string(), "fabric".to_string()],
+            ]
+        );
+        assert_eq!(
+            loader_query_candidates("Fabric"),
+            vec![vec!["fabric".to_string()]]
+        );
+        assert_eq!(loader_query_candidates("Vanilla"), vec![Vec::<String>::new()]);
     }
 }

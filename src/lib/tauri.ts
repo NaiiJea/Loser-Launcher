@@ -25,6 +25,16 @@ import type {
   UpdateInstanceRequest,
 } from '../types/launcher';
 
+export function formatError(err: unknown, fallback = 'Operation failed'): string {
+  if (typeof err === 'string' && err.trim()) return err.trim();
+  if (err instanceof Error && err.message.trim()) return err.message.trim();
+  if (err && typeof err === 'object' && 'message' in err) {
+    const msg = (err as { message?: unknown }).message;
+    if (typeof msg === 'string' && msg.trim()) return msg.trim();
+  }
+  return fallback;
+}
+
 export function isTauriRuntime(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 }
@@ -407,7 +417,7 @@ const MOCK_SIGNATURE_PACKS: SignaturePack[] = [
     loader: 'ornithe',
     recommendedRamMb: 2048,
     mods: [
-      { slug: 'argentum', required: true },
+      { slug: 'argentum', required: false },
       { slug: 'axolotlclient', required: true },
     ],
   },
@@ -584,28 +594,48 @@ export const api = {
     if (isTauriRuntime()) {
       return invoke<LoaderVersionInfo[]>('get_loader_versions', { loader, mcVersion });
     }
-    const endpoint =
+    const candidates =
       loader === 'Ornithe'
-        ? `https://meta.ornithemc.net/v3/versions/fabric-loader/${encodeURIComponent(mcVersion)}`
-        : `https://meta.fabricmc.net/v2/versions/loader/${encodeURIComponent(mcVersion)}`;
-    try {
-      const res = await fetch(endpoint);
-      if (!res.ok) throw new Error('loader fetch failed');
-      const data = (await res.json()) as Array<{ loader: { version: string; stable: boolean } }>;
-      return data.map((d) => ({ version: d.loader.version, stable: d.loader.stable }));
-    } catch {
-      return loader === 'Ornithe'
-        ? [
-            { version: '0.20.1', stable: true },
-            { version: '0.19.4', stable: true },
-          ]
-        : [
-            { version: '0.16.10', stable: true },
-            { version: '0.16.9', stable: true },
-            { version: '0.16.5', stable: true },
-            { version: '0.15.11', stable: true },
-          ];
+        ? (() => {
+            const trimmed = mcVersion.trim();
+            const versions =
+              trimmed.endsWith('-client') || trimmed.endsWith('-server')
+                ? [trimmed]
+                : [trimmed, `${trimmed}-client`];
+            return versions.flatMap((v) => {
+              const enc = encodeURIComponent(v);
+              return [
+                `https://meta.ornithemc.net/v3/versions/fabric-loader/${enc}`,
+                `https://meta.ornithemc.net/v3/versions/gen2/fabric-loader/${enc}`,
+                `https://meta.ornithemc.net/v3/versions/loader/${enc}`,
+              ];
+            });
+          })()
+        : [`https://meta.fabricmc.net/v2/versions/loader/${encodeURIComponent(mcVersion)}`];
+
+    for (const endpoint of candidates) {
+      try {
+        const res = await fetch(endpoint);
+        if (!res.ok) continue;
+        const data = (await res.json()) as Array<{ loader: { version: string; stable: boolean } }>;
+        if (Array.isArray(data) && data.length > 0) {
+          return data.map((d) => ({ version: d.loader.version, stable: d.loader.stable }));
+        }
+      } catch {
+        // Try next candidate
+      }
     }
+    return loader === 'Ornithe'
+      ? [
+          { version: '0.20.1', stable: true },
+          { version: '0.19.4', stable: true },
+        ]
+      : [
+          { version: '0.16.10', stable: true },
+          { version: '0.16.9', stable: true },
+          { version: '0.16.5', stable: true },
+          { version: '0.15.11', stable: true },
+        ];
   },
 
   // Launch & Console

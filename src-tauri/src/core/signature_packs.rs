@@ -14,11 +14,14 @@ use crate::core::instances::{
     validate_safe_filename, CreateInstanceRequest, InstalledMod, Instance,
 };
 use crate::core::loaders::{get_loader, ModLoaderKind};
+use crate::core::modrinth::loader_query_candidates;
 use crate::core::settings::load_settings;
 use crate::error::{LauncherError, LauncherResult};
 
 const SIGNATURE_PACKS_JSON: &str = include_str!("../../resources/signature_packs.json");
 const MODRINTH_API_BASE: &str = "https://api.modrinth.com/v2";
+const FABRIC_API_PROJECT_ID: &str = "P7dR8mSH";
+const FABRIC_API_SLUG: &str = "fabric-api";
 const USER_AGENT: &str = concat!(
     "LoserLauncher/",
     env!("CARGO_PKG_VERSION"),
@@ -88,7 +91,15 @@ struct ModQueueEntry {
     version_id: Option<String>,
     /// Display label for progress UI
     label: String,
+    /// Parent mod slug/label if this entry was queued as a transitive dependency
+    required_by: Option<String>,
     required: bool,
+}
+
+impl ModQueueEntry {
+    fn display_context(&self) -> String {
+        format_mod_context(&self.label, self.required_by.as_deref())
+    }
 }
 
 pub fn load_signature_packs() -> LauncherResult<Vec<SignaturePack>> {
@@ -123,6 +134,45 @@ pub fn parse_loader_kind(loader: &str) -> LauncherResult<ModLoaderKind> {
             "Unsupported signature pack loader '{other}'"
         ))),
     }
+}
+
+/// Returns true when a Modrinth project ID or slug is known to be incompatible
+/// with the target loader (e.g. Fabric API on Ornithe 1.8.9).
+pub fn is_incompatible_for_loader(id_or_slug: &str, loader_slug: &str) -> bool {
+    if !loader_slug.trim().eq_ignore_ascii_case("ornithe") {
+        return false;
+    }
+    let normalized = id_or_slug.trim();
+    normalized.eq_ignore_ascii_case(FABRIC_API_PROJECT_ID)
+        || normalized.eq_ignore_ascii_case(FABRIC_API_SLUG)
+}
+
+/// Formats a mod label with its parent mod context when queued as a transitive dependency.
+pub fn format_mod_context(label: &str, required_by: Option<&str>) -> String {
+    match required_by {
+        Some(parent) => format!("{label} (required by {parent})"),
+        None => label.to_string(),
+    }
+}
+
+/// Selects the first version tagged with the exact requested loader when available,
+/// falling back to the first returned version otherwise.
+pub fn select_preferred_version(versions: Vec<Value>, loader_slug: &str) -> Option<Value> {
+    let target = loader_slug.trim().to_lowercase();
+    if !target.is_empty() && target != "vanilla" {
+        if let Some(pos) = versions.iter().position(|v| {
+            v.get("loaders")
+                .and_then(|l| l.as_array())
+                .is_some_and(|arr| {
+                    arr.iter()
+                        .filter_map(|item| item.as_str())
+                        .any(|s| s.eq_ignore_ascii_case(&target))
+                })
+        }) {
+            return versions.into_iter().nth(pos);
+        }
+    }
+    versions.into_iter().next()
 }
 
 /// Pure helper extracting `(project_id, version_id)` for all Modrinth dependencies
@@ -176,21 +226,41 @@ async fn resolve_modrinth_version(
         "{MODRINTH_API_BASE}/project/{}/version",
         urlencoding::encode(&entry.id_or_slug)
     );
-    let res = client
-        .get(&query_url)
-        .header("User-Agent", USER_AGENT)
-        .query(&[
-            ("loaders", serde_json::to_string(&vec![loader_slug])?),
-            ("game_versions", serde_json::to_string(&vec![mc_version])?),
-        ])
-        .send()
-        .await?;
+    let game_versions_param = serde_json::to_string(&vec![mc_version])?;
 
-    if res.status() == reqwest::StatusCode::NOT_FOUND {
-        return Ok(None);
+    for loaders_candidate in loader_query_candidates(loader_slug) {
+        let mut req = client
+            .get(&query_url)
+            .header("User-Agent", USER_AGENT)
+            .query(&[("game_versions", game_versions_param.as_str())]);
+
+        let loaders_param = if !loaders_candidate.is_empty() {
+            Some(serde_json::to_string(&loaders_candidate)?)
+        } else {
+            None
+        };
+        if let Some(ref lp) = loaders_param {
+            req = req.query(&[("loaders", lp.as_str())]);
+        }
+
+        let res = req.send().await?;
+        let status = res.status();
+        if status == reqwest::StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        if !status.is_success() {
+            return Err(LauncherError::Process(format!(
+                "Modrinth API returned HTTP {status} for '{}' ({mc_version} / {loader_slug})",
+                entry.display_context()
+            )));
+        }
+        let versions: Vec<Value> = res.json().await?;
+        if let Some(selected) = select_preferred_version(versions, loader_slug) {
+            return Ok(Some(selected));
+        }
     }
-    let versions: Vec<Value> = res.error_for_status()?.json().await?;
-    Ok(versions.into_iter().next())
+
+    Ok(None)
 }
 
 async fn download_selected_mod(
@@ -264,6 +334,27 @@ fn emit_progress(
     );
 }
 
+async fn push_pack_warning(
+    state: &AppState,
+    c_sink: &ConsoleSink,
+    instance_id: &str,
+    line: String,
+) {
+    state
+        .process
+        .push_log(
+            ConsoleLogEvent {
+                instance_id: instance_id.to_string(),
+                stream: "launcher".into(),
+                level: LogLevel::WARN,
+                line,
+                timestamp: Local::now().format("%H:%M:%S").to_string(),
+            },
+            c_sink,
+        )
+        .await;
+}
+
 async fn skip_optional_mod(
     state: &AppState,
     c_sink: &ConsoleSink,
@@ -273,19 +364,13 @@ async fn skip_optional_mod(
     skipped_optional: &mut Vec<String>,
 ) {
     skipped_optional.push(label.to_string());
-    state
-        .process
-        .push_log(
-            ConsoleLogEvent {
-                instance_id: instance_id.to_string(),
-                stream: "launcher".into(),
-                level: LogLevel::WARN,
-                line: format!("[Signature Packs] Skipped optional mod '{label}': {reason}"),
-                timestamp: Local::now().format("%H:%M:%S").to_string(),
-            },
-            c_sink,
-        )
-        .await;
+    push_pack_warning(
+        state,
+        c_sink,
+        instance_id,
+        format!("[Signature Packs] Skipped optional mod '{label}': {reason}"),
+    )
+    .await;
 }
 
 #[tauri::command]
@@ -379,6 +464,7 @@ pub async fn install_signature_pack(
                     id_or_slug: m.slug.clone(),
                     version_id: None,
                     label: m.slug.clone(),
+                    required_by: None,
                     required: m.required,
                 });
             }
@@ -397,6 +483,22 @@ pub async fn install_signature_pack(
 
     while let Some(entry) = queue.pop_front() {
         processed += 1;
+        let entry_ctx = entry.display_context();
+
+        if is_incompatible_for_loader(&entry.id_or_slug, &loader_slug) {
+            push_pack_warning(
+                &state,
+                &c_sink,
+                &instance.id,
+                format!(
+                    "[Signature Packs] Skipped incompatible mod '{entry_ctx}' for {} ({}): Fabric API is not compatible with Ornithe",
+                    pack.mc_version, pack.loader
+                ),
+            )
+            .await;
+            continue;
+        }
+
         emit_progress(
             &app,
             &pack.id,
@@ -434,7 +536,7 @@ pub async fn install_signature_pack(
                     &state,
                     &c_sink,
                     &instance.id,
-                    &entry.label,
+                    &entry_ctx,
                     &err.to_string(),
                     &mut skipped_optional,
                 )
@@ -457,21 +559,40 @@ pub async fn install_signature_pack(
                     true,
                 );
                 return Err(LauncherError::NotFound(format!(
-                    "Required mod '{}' has no compatible release for {} ({})",
-                    entry.label, pack.mc_version, pack.loader
+                    "Required mod '{entry_ctx}' has no compatible release for {} ({})",
+                    pack.mc_version, pack.loader
                 )));
             }
             skip_optional_mod(
                 &state,
                 &c_sink,
                 &instance.id,
-                &entry.label,
+                &entry_ctx,
                 &format!("no {} build for {}", pack.loader, pack.mc_version),
                 &mut skipped_optional,
             )
             .await;
             continue;
         };
+
+        // Guard against dependencies pinned only by version_id that resolve to an incompatible project.
+        if selected
+            .get("project_id")
+            .and_then(|v| v.as_str())
+            .is_some_and(|pid| is_incompatible_for_loader(pid, &loader_slug))
+        {
+            push_pack_warning(
+                &state,
+                &c_sink,
+                &instance.id,
+                format!(
+                    "[Signature Packs] Skipped incompatible mod '{entry_ctx}' for {} ({}): Fabric API is not compatible with Ornithe",
+                    pack.mc_version, pack.loader
+                ),
+            )
+            .await;
+            continue;
+        }
 
         // Deduplicate by Modrinth project_id
         if let Some(pid) = selected.get("project_id").and_then(|v| v.as_str()) {
@@ -482,7 +603,7 @@ pub async fn install_signature_pack(
 
         // Download primary JAR (SHA-1 verified). Failures on optional mods skip gracefully.
         let installed =
-            match download_selected_mod(&state.http, &selected, &mods_dir, &entry.label).await {
+            match download_selected_mod(&state.http, &selected, &mods_dir, &entry_ctx).await {
                 Ok(m) => m,
                 Err(err) => {
                     if entry.required {
@@ -503,7 +624,7 @@ pub async fn install_signature_pack(
                         &state,
                         &c_sink,
                         &instance.id,
-                        &entry.label,
+                        &entry_ctx,
                         &err.to_string(),
                         &mut skipped_optional,
                     )
@@ -525,6 +646,24 @@ pub async fn install_signature_pack(
             let Some(lookup) = dep_pid.clone().or_else(|| dep_vid.clone()) else {
                 continue;
             };
+            if is_incompatible_for_loader(&lookup, &loader_slug)
+                || dep_pid
+                    .as_deref()
+                    .is_some_and(|pid| is_incompatible_for_loader(pid, &loader_slug))
+            {
+                let dep_ctx = format_mod_context(&format!("dep:{lookup}"), Some(&entry.label));
+                push_pack_warning(
+                    &state,
+                    &c_sink,
+                    &instance.id,
+                    format!(
+                        "[Signature Packs] Skipped incompatible dependency '{dep_ctx}' for {} ({}): Fabric API is not compatible with Ornithe",
+                        pack.mc_version, pack.loader
+                    ),
+                )
+                .await;
+                continue;
+            }
             let key = lookup.to_lowercase();
             if queued_keys.insert(key) {
                 total_planned += 1;
@@ -532,6 +671,7 @@ pub async fn install_signature_pack(
                     id_or_slug: lookup.clone(),
                     version_id: dep_vid,
                     label: format!("dep:{lookup}"),
+                    required_by: Some(entry.label.clone()),
                     required: entry.required,
                 });
             }
@@ -567,6 +707,10 @@ mod tests {
         assert_eq!(packs[0].id, "loser-pvp-1-8-9");
         assert_eq!(packs[0].loader, "ornithe");
         assert_eq!(packs[0].mc_version, "1.8.9");
+        assert!(packs[0]
+            .mods
+            .iter()
+            .any(|m| m.slug == "legacy-lwjgl3" && m.required));
         assert_eq!(packs[1].id, "loser-modern-pvp");
         assert_eq!(packs[2].id, "loser-smp-plus");
         assert_eq!(packs[3].id, "loser-lite");
@@ -595,5 +739,38 @@ mod tests {
         assert_eq!(reqs.len(), 2);
         assert_eq!(reqs[0], (Some("P7dR8mSH".into()), None));
         assert_eq!(reqs[1], (Some("req2".into()), Some("v2".into())));
+    }
+
+    #[test]
+    fn skips_fabric_api_only_on_ornithe() {
+        assert!(is_incompatible_for_loader("P7dR8mSH", "ornithe"));
+        assert!(is_incompatible_for_loader("p7dr8msh", "Ornithe"));
+        assert!(is_incompatible_for_loader("fabric-api", "ornithe"));
+        assert!(!is_incompatible_for_loader("P7dR8mSH", "fabric"));
+        assert!(!is_incompatible_for_loader("fabric-api", "fabric"));
+        assert!(!is_incompatible_for_loader("axolotlclient", "ornithe"));
+    }
+
+    #[test]
+    fn prefers_exact_ornithe_version_over_fabric_fallback() {
+        let with_ornithe = vec![
+            json!({ "id": "fab1", "loaders": ["fabric"] }),
+            json!({ "id": "orn1", "loaders": ["ornithe"] }),
+        ];
+        let picked = select_preferred_version(with_ornithe, "ornithe").unwrap();
+        assert_eq!(picked.get("id").and_then(|v| v.as_str()), Some("orn1"));
+
+        let fabric_only = vec![json!({ "id": "fab1", "loaders": ["fabric"] })];
+        let fallback = select_preferred_version(fabric_only, "ornithe").unwrap();
+        assert_eq!(fallback.get("id").and_then(|v| v.as_str()), Some("fab1"));
+    }
+
+    #[test]
+    fn formats_dependency_context_with_parent() {
+        assert_eq!(
+            format_mod_context("dep:P7dR8mSH", Some("axolotlclient")),
+            "dep:P7dR8mSH (required by axolotlclient)"
+        );
+        assert_eq!(format_mod_context("axolotlclient", None), "axolotlclient");
     }
 }

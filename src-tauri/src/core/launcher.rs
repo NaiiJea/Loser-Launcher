@@ -202,10 +202,13 @@ pub fn build_command_args(
     // 4. Main class
     args.push(bundle.main_class.clone());
 
-    // 5. Game arguments (legacy string vs modern list)
+    // 5. Game arguments (legacy string vs modern list, plus any loader-added extra game args)
     if let Some(legacy_str) = &bundle.legacy_minecraft_args {
         for token in legacy_str.split_whitespace() {
             args.push(substitute_vars(token, &vars));
+        }
+        for raw in &bundle.modern_game_args {
+            args.push(substitute_vars(raw, &vars));
         }
     } else {
         for raw in &bundle.modern_game_args {
