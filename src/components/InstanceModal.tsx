@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { X, Search, Loader2 } from 'lucide-react';
 import { api } from '../lib/tauri';
-import { QUICK_VERSION_THUMBNAILS, getVersionThumbnail } from '../lib/versionThumbnails';
 import type {
   CreateInstanceRequest,
   Instance,
@@ -29,6 +28,8 @@ const LOADERS: Array<{ id: ModLoaderKind; label: string }> = [
   { id: 'Ornithe', label: 'ORNITHE' },
 ];
 
+const QUICK_VERSIONS = ['1.8.9', '1.20.4', '1.21.4', '1.21.11', '26.4.1'];
+
 const JVM_PRESETS = [
   {
     label: 'G1GC',
@@ -43,11 +44,6 @@ const JVM_PRESETS = [
     args: '-XX:+UseG1GC -Dsun.rmi.dgc.server.gcInterval=2147483646 -XX:+UnlockExperimentalVMOptions',
   },
 ];
-
-function formatGb(mb: number): string {
-  const gb = mb / 1024;
-  return Number.isInteger(gb) ? `${gb} GB` : `${gb.toFixed(1)} GB`;
-}
 
 function parsePositiveInt(value: string): number | null {
   const trimmed = value.trim();
@@ -201,7 +197,7 @@ export function InstanceModal({
     const parsedW = parsePositiveInt(width);
     const parsedH = parsePositiveInt(height);
     if ((width.trim() && parsedW === null) || (height.trim() && parsedH === null)) {
-      setError('DIMENSIONS MUST BE POSITIVE NUMBERS');
+      setError('INVALID DIMENSIONS');
       return;
     }
     setSaving(true);
@@ -230,28 +226,28 @@ export function InstanceModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
     >
-      <div className="glass-popover flex max-h-[88vh] w-full max-w-[580px] flex-col rounded-xl overflow-hidden">
-        <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-3.5">
-          <h2 className="font-display text-[13px] font-bold uppercase tracking-[0.14em] text-zinc-100">
+      <div className="bento-popover flex max-h-[88vh] w-full max-w-[560px] flex-col overflow-hidden">
+        <div className="flex shrink-0 items-center justify-between border-b border-white/[0.08] px-5 py-3.5">
+          <h2 className="text-[13px] font-bold uppercase tracking-[0.16em] text-zinc-100">
             {editing ? 'EDIT PROFILE' : 'NEW PROFILE'}
           </h2>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-md p-1 text-zinc-400 hover:bg-white/[0.08] hover:text-zinc-100 cursor-pointer"
+            className="rounded-[8px] p-1 text-zinc-400 hover:bg-white/[0.08] hover:text-zinc-100 cursor-pointer"
             aria-label="Close"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
+        <form onSubmit={handleSubmit} className="min-h-0 flex-1 overflow-y-auto px-5 py-4 space-y-4">
           {error && (
-            <div className="rounded-lg border border-[#EF4444]/35 bg-[#EF4444]/10 px-3 py-2 font-mono-code text-[11px] uppercase text-red-300">
+            <div className="rounded-[12px] border border-red-500/35 bg-red-500/10 px-3 py-2 text-[11px] font-medium uppercase text-red-300">
               {error}
             </div>
           )}
@@ -265,7 +261,7 @@ export function InstanceModal({
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="DAILY 1.21.4"
-              className="glass-input h-9 w-full rounded-lg px-3 text-[13px]"
+              className="bento-input h-9 w-full px-3 text-[13px]"
               autoFocus
             />
           </div>
@@ -280,10 +276,10 @@ export function InstanceModal({
                   key={item.id}
                   type="button"
                   onClick={() => handleSelectLoader(item.id)}
-                  className={`h-8 rounded-lg border font-mono-code text-[10px] font-semibold tracking-wider transition-colors cursor-pointer ${
+                  className={`h-8 rounded-[10px] border font-mono-code text-[10px] font-semibold tracking-wider transition-colors cursor-pointer ${
                     loader === item.id
-                      ? 'border-[var(--ll-accent)]/65 accent-tint-soft'
-                      : 'border-white/[0.08] text-zinc-400 hover:text-zinc-100'
+                      ? 'bento-pill-accent'
+                      : 'border-white/[0.08] bg-white/[0.02] text-zinc-400 hover:text-zinc-100'
                   }`}
                 >
                   {item.label}
@@ -294,23 +290,16 @@ export function InstanceModal({
 
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <img
-                  src={getVersionThumbnail(mcVersion).src}
-                  alt={mcVersion}
-                  className="h-5 w-8 rounded border border-white/[0.15] object-cover"
-                />
-                <span className="font-mono-code text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-400">
-                  VERSION • <span className="text-[var(--ll-accent)]">{mcVersion}</span>
-                </span>
-              </div>
-              <div className="flex items-center gap-0.5 rounded-md border border-white/[0.08] bg-black/40 p-0.5">
+              <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-400 tabular-nums">
+                VERSION · <span className="text-white">{mcVersion}</span>
+              </span>
+              <div className="bento-inner flex items-center gap-0.5 p-0.5">
                 {(['release', 'snapshot', 'legacy'] as const).map((f) => (
                   <button
                     key={f}
                     type="button"
                     onClick={() => setVersionFilter(f)}
-                    className={`rounded px-2 py-0.5 font-mono-code text-[9.5px] font-semibold uppercase cursor-pointer ${
+                    className={`rounded-[7px] px-2 py-0.5 font-mono-code text-[9.5px] font-semibold uppercase cursor-pointer ${
                       versionFilter === f
                         ? 'bg-white/[0.12] text-white'
                         : 'text-zinc-500 hover:text-zinc-200'
@@ -323,38 +312,20 @@ export function InstanceModal({
             </div>
 
             <div className="grid grid-cols-5 gap-1.5">
-              {QUICK_VERSION_THUMBNAILS.map((item) => {
-                const active = mcVersion === item.id;
+              {QUICK_VERSIONS.map((ver) => {
+                const active = mcVersion === ver;
                 return (
                   <button
-                    key={item.id}
+                    key={ver}
                     type="button"
-                    onClick={() => setMcVersion(item.id)}
-                    className={`group relative h-14 overflow-hidden rounded-lg border transition-all cursor-pointer ${
+                    onClick={() => setMcVersion(ver)}
+                    className={`h-8 rounded-[10px] border font-mono-code text-[10.5px] font-semibold transition-colors cursor-pointer ${
                       active
-                        ? 'border-[var(--ll-accent)] ring-1 ring-[var(--ll-accent)]/60'
-                        : 'border-white/[0.1] hover:border-white/[0.28]'
+                        ? 'bento-pill-accent'
+                        : 'border-white/[0.08] bg-white/[0.03] text-zinc-300 hover:bg-white/[0.07]'
                     }`}
                   >
-                    <img
-                      src={item.src}
-                      alt={item.label}
-                      className="h-full w-full object-cover opacity-80 group-hover:opacity-100 transition-opacity"
-                    />
-                    <div
-                      className="absolute inset-0 flex flex-col justify-end p-1.5 text-left"
-                      style={{
-                        background:
-                          'linear-gradient(180deg, rgba(6,6,8,0.08) 0%, rgba(6,6,8,0.88) 100%)',
-                      }}
-                    >
-                      <span className="font-mono-code text-[10px] font-bold text-white leading-none">
-                        {item.label}
-                      </span>
-                      <span className="mt-0.5 font-mono-code text-[7.5px] uppercase tracking-wider text-zinc-400 leading-none">
-                        {item.era}
-                      </span>
-                    </div>
+                    {ver}
                   </button>
                 );
               })}
@@ -367,14 +338,14 @@ export function InstanceModal({
                 value={versionQuery}
                 onChange={(e) => setVersionQuery(e.target.value)}
                 placeholder="1.8.9 / 1.21.4"
-                className="glass-input h-8 w-full rounded-lg pl-8 pr-3 font-mono-code text-[11px]"
+                className="bento-input h-8 w-full pl-8 pr-3 font-mono-code text-[11px]"
               />
             </div>
 
-            <div className="max-h-[126px] overflow-y-auto rounded-lg border border-white/[0.08] bg-black/40 p-1">
+            <div className="bento-inner max-h-[120px] overflow-y-auto p-1.5">
               {loadingVersions ? (
                 <div className="flex items-center justify-center py-5">
-                  <Loader2 className="h-4 w-4 animate-spin text-[var(--ll-accent)]" />
+                  <Loader2 className="h-4 w-4 animate-spin text-white" />
                 </div>
               ) : (
                 <div className="grid grid-cols-3 sm:grid-cols-4 gap-1">
@@ -383,9 +354,9 @@ export function InstanceModal({
                       key={v.id}
                       type="button"
                       onClick={() => setMcVersion(v.id)}
-                      className={`rounded px-2 py-1 font-mono-code text-[11px] truncate transition-colors cursor-pointer ${
+                      className={`rounded-[7px] px-2 py-1 font-mono-code text-[11px] truncate transition-colors cursor-pointer ${
                         mcVersion === v.id
-                          ? 'accent-btn font-semibold'
+                          ? 'bento-btn-accent font-semibold'
                           : 'text-zinc-300 hover:bg-white/[0.07]'
                       }`}
                     >
@@ -406,7 +377,7 @@ export function InstanceModal({
                 value={loaderVersion}
                 onChange={(e) => setLoaderVersion(e.target.value)}
                 disabled={loadingLoaderVersions}
-                className="glass-input h-8 w-full rounded-lg px-3 font-mono-code text-[11.5px]"
+                className="bento-input h-8 w-full px-3 font-mono-code text-[11.5px]"
               >
                 {loadingLoaderVersions && <option value="">LOADING</option>}
                 {!loadingLoaderVersions && loaderVersions.length === 0 && (
@@ -425,7 +396,7 @@ export function InstanceModal({
             <div>
               <div className="flex items-center justify-between font-mono-code text-[10.5px] mb-1.5">
                 <span className="text-zinc-500">MIN RAM</span>
-                <span className="text-zinc-200">{formatGb(ramMinMb)}</span>
+                <span className="text-zinc-200">{ramMinMb} MB</span>
               </div>
               <input
                 type="range"
@@ -438,13 +409,13 @@ export function InstanceModal({
                   setRamMinMb(v);
                   if (v > ramMaxMb) setRamMaxMb(v);
                 }}
-                className="client-slider w-full"
+                className="bento-slider w-full"
               />
             </div>
             <div>
-              <div className="flex items-center justify-between font-mono-code text-[10.5px] mb-1.5">
+              <div className="flex items-center justify-between text-[10.5px] font-medium mb-1.5 tabular-nums">
                 <span className="text-zinc-500">MAX RAM</span>
-                <span className="text-[var(--ll-accent)]">{formatGb(ramMaxMb)}</span>
+                <span className="text-white">{ramMaxMb} MB</span>
               </div>
               <input
                 type="range"
@@ -457,7 +428,7 @@ export function InstanceModal({
                   setRamMaxMb(v);
                   if (v < ramMinMb) setRamMinMb(v);
                 }}
-                className="client-slider w-full"
+                className="bento-slider w-full"
               />
             </div>
           </div>
@@ -469,7 +440,7 @@ export function InstanceModal({
               value={width}
               onChange={(e) => setWidth(e.target.value)}
               placeholder="WIDTH"
-              className="glass-input h-8 rounded-lg px-3 font-mono-code text-[11px]"
+              className="bento-input h-8 px-3 font-mono-code text-[11px]"
             />
             <input
               type="number"
@@ -477,7 +448,7 @@ export function InstanceModal({
               value={height}
               onChange={(e) => setHeight(e.target.value)}
               placeholder="HEIGHT"
-              className="glass-input h-8 rounded-lg px-3 font-mono-code text-[11px]"
+              className="bento-input h-8 px-3 font-mono-code text-[11px]"
             />
           </div>
 
@@ -492,7 +463,7 @@ export function InstanceModal({
                     key={p.label}
                     type="button"
                     onClick={() => setJvmArgs(p.args)}
-                    className="rounded border border-white/[0.08] px-1.5 py-0.5 font-mono-code text-[9.5px] text-zinc-400 hover:bg-white/[0.07] hover:text-zinc-100 cursor-pointer"
+                    className="bento-btn-ghost px-1.5 py-0.5 font-mono-code text-[9.5px] cursor-pointer"
                   >
                     {p.label}
                   </button>
@@ -503,7 +474,7 @@ export function InstanceModal({
               rows={2}
               value={jvmArgs}
               onChange={(e) => setJvmArgs(e.target.value)}
-              className="glass-input w-full rounded-lg px-3 py-2 font-mono-code text-[11px] resize-none"
+              className="bento-input w-full px-3 py-2 font-mono-code text-[11px] resize-none"
             />
           </div>
 
@@ -511,7 +482,7 @@ export function InstanceModal({
             <button
               type="button"
               onClick={onClose}
-              className="rounded-lg border border-white/[0.1] px-4 py-2 font-mono-code text-[11px] font-semibold uppercase tracking-wider text-zinc-300 hover:bg-white/[0.06] cursor-pointer"
+              className="bento-btn-ghost px-4 py-2 font-mono-code text-[11px] font-semibold uppercase tracking-wider cursor-pointer"
             >
               CANCEL
             </button>
@@ -519,7 +490,7 @@ export function InstanceModal({
               id="save-instance-btn"
               type="submit"
               disabled={saving}
-              className="inline-flex items-center gap-1.5 rounded-lg accent-btn px-4 py-2 font-display text-[11.5px] font-bold uppercase tracking-[0.12em] disabled:opacity-60 cursor-pointer"
+              className="bento-btn-accent inline-flex items-center gap-1.5 px-4 py-2 text-[11.5px] font-bold uppercase tracking-[0.12em] disabled:opacity-60 cursor-pointer"
             >
               {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
               SAVE

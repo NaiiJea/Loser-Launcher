@@ -5,12 +5,13 @@ import {
   RefreshCw,
   Loader2,
   Save,
-  LogIn,
   Trash2,
   Plus,
 } from 'lucide-react';
 import { api } from '../lib/tauri';
+import { BentoCard } from '../components/BentoCard';
 import { AccountBadge, PlayerAvatar } from '../components/Sidebar';
+import { MicrosoftMark } from '../components/MicrosoftLoginModal';
 import type {
   Account,
   JavaInstallation,
@@ -43,11 +44,6 @@ const JVM_PRESETS = [
   },
 ];
 
-function formatGb(mb: number): string {
-  const gb = mb / 1024;
-  return Number.isInteger(gb) ? `${gb} GB` : `${gb.toFixed(1)} GB`;
-}
-
 export function SettingsView({
   accounts,
   settings,
@@ -58,6 +54,7 @@ export function SettingsView({
 }: SettingsViewProps) {
   const [draft, setDraft] = useState<LauncherSettings>(settings);
   const [saving, setSaving] = useState(false);
+  const [appVersion, setAppVersion] = useState<string | null>(null);
 
   const [javaList, setJavaList] = useState<JavaInstallation[]>([]);
   const [javaScanning, setJavaScanning] = useState(false);
@@ -69,6 +66,19 @@ export function SettingsView({
   useEffect(() => {
     setDraft(settings);
   }, [settings]);
+
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .getAppVersion()
+      .then((v) => {
+        if (!cancelled) setAppVersion(v);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const scanJava = useCallback(async () => {
     setJavaScanning(true);
@@ -158,339 +168,360 @@ export function SettingsView({
   const javaMode = draft.javaPathOverride !== null ? 'manual' : 'auto';
 
   return (
-    <div className="flex h-full w-full px-0 py-4 lg:py-5">
-      <div className="flex h-full w-full min-w-0 flex-col overflow-hidden">
-        {/* Header */}
-        <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-3.5">
-          <h1 className="font-display text-[15px] font-bold uppercase tracking-[0.16em] text-white">
-            SETTINGS
-          </h1>
-          <button
-            type="button"
-            disabled={saving}
-            onClick={handleSave}
-            className="accent-btn inline-flex h-8 items-center gap-1.5 rounded-lg px-3.5 font-display text-[11px] font-bold uppercase tracking-[0.12em] disabled:opacity-60 cursor-pointer"
-          >
-            <Save className="h-3.5 w-3.5" />
-            SAVE
-          </button>
-        </div>
+    <div className="flex h-full w-full flex-col gap-3 overflow-hidden">
+      {/* Header Bento Tile */}
+      <BentoCard className="flex shrink-0 items-center justify-between px-5 py-3">
+        <h1 className="text-[13.5px] font-bold uppercase tracking-[0.16em] text-white">
+          SETTINGS
+        </h1>
+        <button
+          type="button"
+          disabled={saving}
+          onClick={handleSave}
+          className="bento-btn-accent inline-flex h-8 items-center gap-1.5 px-3.5 text-[11px] font-bold uppercase tracking-[0.12em] disabled:opacity-60 cursor-pointer"
+        >
+          <Save className="h-3.5 w-3.5" />
+          SAVE
+        </button>
+      </BentoCard>
 
-        {/* Two-Column Core Settings Body */}
-        <div className="flex-1 overflow-y-auto p-5">
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-            {/* Left Column: Memory, Default JVM Args, Downloads */}
-            <div className="space-y-5">
-              <section className="ll-card rounded-xl p-4 space-y-3">
-                <div className="font-mono-code text-[10px] font-semibold uppercase tracking-[0.16em] text-zinc-400">
-                  MEMORY
-                </div>
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <div className="flex items-center justify-between font-mono-code text-[10.5px] mb-1.5">
-                      <span className="text-zinc-500">MIN</span>
-                      <span className="text-zinc-200">{formatGb(draft.defaultRamMinMb)}</span>
-                    </div>
-                    <input
-                      type="range"
-                      min={512}
-                      max={16384}
-                      step={256}
-                      value={draft.defaultRamMinMb}
-                      onChange={(e) => {
-                        const v = Number(e.target.value);
-                        setDraft((d) => ({
-                          ...d,
-                          defaultRamMinMb: v,
-                          defaultRamMaxMb: Math.max(v, d.defaultRamMaxMb),
-                        }));
-                      }}
-                      className="client-slider w-full"
-                    />
-                  </div>
-                  <div>
-                    <div className="flex items-center justify-between font-mono-code text-[10.5px] mb-1.5">
-                      <span className="text-zinc-500">MAX</span>
-                      <span className="text-[var(--ll-accent)]">
-                        {formatGb(draft.defaultRamMaxMb)}
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={512}
-                      max={16384}
-                      step={256}
-                      value={draft.defaultRamMaxMb}
-                      onChange={(e) => {
-                        const v = Number(e.target.value);
-                        setDraft((d) => ({
-                          ...d,
-                          defaultRamMaxMb: v,
-                          defaultRamMinMb: Math.min(v, d.defaultRamMinMb),
-                        }));
-                      }}
-                      className="client-slider w-full"
-                    />
-                  </div>
-                </div>
-              </section>
-
-              <section className="ll-card rounded-xl p-4 space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="font-mono-code text-[10px] font-semibold uppercase tracking-[0.16em] text-zinc-400">
-                    JVM ARGS
-                  </span>
-                  <div className="flex items-center gap-1">
-                    {JVM_PRESETS.map((p) => (
-                      <button
-                        key={p.label}
-                        type="button"
-                        onClick={() => setDraft((d) => ({ ...d, defaultJvmArgs: p.args }))}
-                        className="rounded border border-white/[0.08] px-2 py-0.5 font-mono-code text-[9.5px] font-semibold text-zinc-400 hover:bg-white/[0.07] hover:text-zinc-100 cursor-pointer"
-                      >
-                        {p.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <textarea
-                  rows={3}
-                  value={draft.defaultJvmArgs}
-                  onChange={(e) => setDraft((d) => ({ ...d, defaultJvmArgs: e.target.value }))}
-                  className="glass-input w-full rounded-lg px-3 py-2 font-mono-code text-[11px] leading-relaxed resize-none"
-                />
-              </section>
-
-              <section className="ll-card rounded-xl p-4 space-y-2">
-                <label
-                  htmlFor="settings-threads"
-                  className="block font-mono-code text-[10px] font-semibold uppercase tracking-[0.16em] text-zinc-400"
-                >
-                  CONCURRENT DOWNLOADS
-                </label>
-                <div className="flex items-center gap-3">
-                  <input
-                    id="settings-threads"
-                    type="number"
-                    min={2}
-                    max={32}
-                    value={draft.maxConcurrentDownloads}
-                    onChange={(e) =>
-                      setDraft((d) => ({
-                        ...d,
-                        maxConcurrentDownloads: Math.max(
-                          2,
-                          Math.min(32, Number(e.target.value) || 8)
-                        ),
-                      }))
-                    }
-                    className="glass-input h-8 w-24 rounded-lg px-2.5 font-mono-code text-[11.5px]"
-                  />
-                  <span className="font-mono-code text-[10px] text-zinc-500">2 – 32 threads</span>
-                </div>
-              </section>
+      {/* Balanced Full-Height 2-Column Bento Grid */}
+      <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-2 gap-3 overflow-y-auto lg:overflow-hidden">
+        {/* Left Column: MEMORY & JVM + ACCOUNTS */}
+        <div className="flex min-h-0 flex-col gap-3">
+          <BentoCard as="section" className="shrink-0 p-5 space-y-4">
+            <div className="text-[10.5px] font-semibold uppercase tracking-[0.16em] text-zinc-400">
+              MEMORY &amp; JVM
             </div>
 
-            {/* Right Column: Accounts & Java Runtime */}
-            <div className="space-y-5">
-              <section className="ll-card rounded-xl p-4 space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono-code text-[10px] font-semibold uppercase tracking-[0.16em] text-zinc-400">
-                    ACCOUNTS
-                  </span>
+            <div className="grid grid-cols-2 gap-4 tabular-nums">
+              <div>
+                <div className="flex items-center justify-between text-[10.5px] font-medium mb-2">
+                  <span className="text-zinc-500">MIN</span>
+                  <span className="text-zinc-200">{draft.defaultRamMinMb} MB</span>
+                </div>
+                <input
+                  type="range"
+                  min={512}
+                  max={16384}
+                  step={256}
+                  value={draft.defaultRamMinMb}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    setDraft((d) => ({
+                      ...d,
+                      defaultRamMinMb: v,
+                      defaultRamMaxMb: Math.max(v, d.defaultRamMaxMb),
+                    }));
+                  }}
+                  className="bento-slider w-full"
+                />
+              </div>
+              <div>
+                <div className="flex items-center justify-between text-[10.5px] font-medium mb-2">
+                  <span className="text-zinc-500">MAX</span>
+                  <span className="text-white">{draft.defaultRamMaxMb} MB</span>
+                </div>
+                <input
+                  type="range"
+                  min={512}
+                  max={16384}
+                  step={256}
+                  value={draft.defaultRamMaxMb}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    setDraft((d) => ({
+                      ...d,
+                      defaultRamMaxMb: v,
+                      defaultRamMinMb: Math.min(v, d.defaultRamMinMb),
+                    }));
+                  }}
+                  className="bento-slider w-full"
+                />
+              </div>
+            </div>
+
+            <div className="border-t border-white/[0.08] pt-3.5 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-500">
+                  JVM ARGS
+                </span>
+                <div className="flex items-center gap-1">
+                  {JVM_PRESETS.map((p) => (
+                    <button
+                      key={p.label}
+                      type="button"
+                      onClick={() => setDraft((d) => ({ ...d, defaultJvmArgs: p.args }))}
+                      className="bento-btn-ghost px-2 py-0.5 text-[9.5px] font-semibold cursor-pointer"
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <textarea
+                rows={3}
+                value={draft.defaultJvmArgs}
+                onChange={(e) => setDraft((d) => ({ ...d, defaultJvmArgs: e.target.value }))}
+                className="bento-input w-full px-3 py-2 text-[11px] leading-relaxed resize-none tabular-nums"
+              />
+            </div>
+          </BentoCard>
+
+          <BentoCard as="section" className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden p-5">
+            <div className="flex shrink-0 items-center justify-between gap-2">
+              <span className="text-[10.5px] font-semibold uppercase tracking-[0.16em] text-zinc-400">
+                ACCOUNTS
+              </span>
+              <div className="flex items-center gap-1.5">
+                {activeAccount?.accountType === 'Microsoft' && (
+                  <button
+                    type="button"
+                    disabled={refreshingSession}
+                    onClick={handleRefreshActive}
+                    className="bento-btn-ghost inline-flex h-7 items-center gap-1 px-2 text-[9.5px] font-semibold uppercase tracking-wider cursor-pointer"
+                  >
+                    <RefreshCw
+                      className={`h-3 w-3 ${refreshingSession ? 'animate-spin' : ''}`}
+                    />
+                    SYNC
+                  </button>
+                )}
+                <button
+                  id="settings-ms-login-btn"
+                  type="button"
+                  onClick={onOpenMsLogin}
+                  className="bento-btn-accent inline-flex h-7 items-center gap-1.5 px-2.5 text-[9.5px] font-bold uppercase tracking-wider cursor-pointer"
+                >
+                  <MicrosoftMark className="h-3 w-3 shrink-0" />
+                  MICROSOFT
+                </button>
+              </div>
+            </div>
+
+            <div className="min-h-0 flex-1 overflow-y-auto space-y-1.5 pr-0.5">
+              {accounts.map((acc) => (
+                <div
+                  key={acc.id}
+                  className={`flex items-center justify-between gap-2.5 px-2.5 py-2 ${
+                    acc.isActive ? 'bento-inner-active' : 'bento-inner'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <PlayerAvatar username={acc.username} size={26} />
+                    <div className="min-w-0">
+                      <div className="truncate text-[12.5px] font-medium text-white leading-tight">
+                        {acc.username}
+                      </div>
+                      <div className="mt-0.5">
+                        <AccountBadge accountType={acc.accountType} />
+                      </div>
+                    </div>
+                  </div>
                   <div className="flex items-center gap-1.5">
-                    {activeAccount?.accountType === 'Microsoft' && (
+                    {acc.isActive ? (
+                      <Check className="h-3.5 w-3.5 text-white mr-1" />
+                    ) : (
                       <button
                         type="button"
-                        disabled={refreshingSession}
-                        onClick={handleRefreshActive}
-                        className="inline-flex h-7 items-center gap-1 rounded-md border border-white/[0.09] px-2 font-mono-code text-[9.5px] font-semibold uppercase tracking-wider text-zinc-300 hover:bg-white/[0.06] cursor-pointer"
+                        onClick={() => handleSetActiveAccount(acc.id)}
+                        className="bento-btn-ghost px-2 py-0.5 text-[9.5px] font-semibold uppercase cursor-pointer"
                       >
-                        <RefreshCw
-                          className={`h-3 w-3 ${refreshingSession ? 'animate-spin' : ''}`}
-                        />
-                        SYNC
+                        USE
                       </button>
                     )}
                     <button
-                      id="settings-ms-login-btn"
                       type="button"
-                      onClick={onOpenMsLogin}
-                      className="accent-btn inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 font-mono-code text-[9.5px] font-bold uppercase tracking-wider cursor-pointer"
+                      onClick={() => handleRemoveAccount(acc.id)}
+                      className="bento-btn-ghost flex h-6 w-6 items-center justify-center text-zinc-500 hover:border-[#f87171]/40 hover:text-[#f87171] cursor-pointer"
+                      aria-label="Remove account"
                     >
-                      <LogIn className="h-3 w-3" />
-                      MICROSOFT
+                      <Trash2 className="h-3 w-3" />
                     </button>
                   </div>
                 </div>
+              ))}
+            </div>
 
-                <div className="space-y-1.5 max-h-[160px] overflow-y-auto">
-                  {accounts.map((acc) => (
-                    <div
-                      key={acc.id}
-                      className={`flex items-center justify-between gap-2.5 rounded-lg border px-2.5 py-2 ${
-                        acc.isActive ? 'll-card-active' : 'border-white/[0.06] bg-black/35'
-                      }`}
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <PlayerAvatar username={acc.username} size={26} />
-                        <div className="min-w-0">
-                          <div className="truncate text-[12.5px] font-medium text-zinc-100 leading-tight">
-                            {acc.username}
-                          </div>
-                          <div className="mt-0.5">
-                            <AccountBadge accountType={acc.accountType} />
-                          </div>
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        {acc.isActive ? (
-                          <Check className="h-3.5 w-3.5 text-[var(--ll-accent)] mr-1" />
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => handleSetActiveAccount(acc.id)}
-                            className="rounded border border-white/[0.09] px-2 py-0.5 font-mono-code text-[9.5px] font-semibold uppercase text-zinc-300 hover:bg-white/[0.08] cursor-pointer"
-                          >
-                            USE
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveAccount(acc.id)}
-                          className="flex h-6 w-6 items-center justify-center rounded border border-white/[0.07] text-zinc-500 hover:border-[#EF4444]/40 hover:text-[#EF4444] cursor-pointer"
-                          aria-label="Remove account"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
+            <form onSubmit={handleAddOffline} className="flex shrink-0 items-center gap-1.5 pt-1">
+              <input
+                type="text"
+                value={offlineName}
+                onChange={(e) => setOfflineName(e.target.value)}
+                placeholder="USERNAME"
+                className="bento-input h-8 flex-1 px-3 text-[11px]"
+              />
+              <button
+                type="submit"
+                className="bento-btn-ghost inline-flex h-8 items-center gap-1 px-3 text-[10px] font-semibold uppercase tracking-wider cursor-pointer"
+              >
+                <Plus className="h-3 w-3" />
+                ADD
+              </button>
+            </form>
+          </BentoCard>
+        </div>
 
-                <form onSubmit={handleAddOffline} className="flex items-center gap-1.5 pt-1">
-                  <input
-                    type="text"
-                    value={offlineName}
-                    onChange={(e) => setOfflineName(e.target.value)}
-                    placeholder="OFFLINE USERNAME"
-                    className="glass-input h-8 flex-1 rounded-lg px-2.5 font-mono-code text-[11px]"
-                  />
+        {/* Right Column: JAVA RUNTIMES + DOWNLOADS & LAUNCHER */}
+        <div className="flex min-h-0 flex-col gap-3">
+          <BentoCard as="section" className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-hidden p-5">
+            <div className="flex shrink-0 items-center justify-between">
+              <span className="text-[10.5px] font-semibold uppercase tracking-[0.16em] text-zinc-400">
+                JAVA RUNTIMES
+              </span>
+              <div className="bento-inner flex items-center gap-0.5 p-0.5">
+                {(['auto', 'manual'] as const).map((m) => (
                   <button
-                    type="submit"
-                    className="inline-flex h-8 items-center gap-1 rounded-lg border border-white/[0.1] bg-white/[0.06] px-2.5 font-mono-code text-[10px] font-semibold uppercase tracking-wider text-zinc-200 hover:bg-white/[0.12] cursor-pointer"
+                    key={m}
+                    type="button"
+                    onClick={() =>
+                      setDraft((d) => ({
+                        ...d,
+                        javaPathOverride: m === 'auto' ? null : (d.javaPathOverride ?? ''),
+                      }))
+                    }
+                    className={`rounded-[8px] px-2.5 py-0.5 text-[9.5px] font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
+                      javaMode === m ? 'bento-btn-accent' : 'text-zinc-500 hover:text-zinc-200'
+                    }`}
                   >
-                    <Plus className="h-3 w-3" />
-                    ADD
+                    {m}
                   </button>
-                </form>
-              </section>
+                ))}
+              </div>
+            </div>
 
-              <section className="ll-card rounded-xl p-4 space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="font-mono-code text-[10px] font-semibold uppercase tracking-[0.16em] text-zinc-400">
-                    JAVA
-                  </span>
-                  <div className="flex items-center gap-0.5 rounded-md border border-white/[0.08] bg-black/40 p-0.5">
-                    {(['auto', 'manual'] as const).map((m) => (
+            {javaMode === 'manual' ? (
+              <input
+                type="text"
+                value={draft.javaPathOverride ?? ''}
+                onChange={(e) =>
+                  setDraft((d) => ({ ...d, javaPathOverride: e.target.value }))
+                }
+                placeholder="/path/to/bin/java"
+                className="bento-input h-9 w-full shrink-0 px-3 text-[11.5px]"
+              />
+            ) : (
+              <>
+                <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                  {TEMURIN_MAJORS.map((major) => {
+                    const installed = javaList.some((j) => j.majorVersion === major);
+                    const busy = downloadingJava === major;
+                    return (
                       <button
-                        key={m}
+                        key={major}
                         type="button"
-                        onClick={() =>
-                          setDraft((d) => ({
-                            ...d,
-                            javaPathOverride: m === 'auto' ? null : (d.javaPathOverride ?? ''),
-                          }))
-                        }
-                        className={`rounded px-2.5 py-0.5 font-mono-code text-[9.5px] font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
-                          javaMode === m ? 'accent-btn' : 'text-zinc-500 hover:text-zinc-200'
+                        disabled={busy}
+                        onClick={() => handleDownloadJava(major)}
+                        className={`inline-flex h-8 items-center gap-1.5 rounded-[10px] border px-2.5 text-[10px] font-semibold uppercase tracking-wider transition-colors tabular-nums cursor-pointer ${
+                          installed
+                            ? 'bento-pill-accent'
+                            : 'border-white/[0.09] bg-white/[0.03] text-zinc-300 hover:bg-white/[0.08]'
                         }`}
                       >
-                        {m}
+                        {busy ? (
+                          <Loader2 className="h-3 w-3 animate-spin text-[#fbbf24]" />
+                        ) : installed ? (
+                          <Check className="h-3 w-3 text-[#34d399]" />
+                        ) : (
+                          <Download className="h-3 w-3" />
+                        )}
+                        J{major}
                       </button>
-                    ))}
-                  </div>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    onClick={scanJava}
+                    disabled={javaScanning}
+                    className="bento-btn-ghost ml-auto flex h-8 w-8 items-center justify-center cursor-pointer"
+                    aria-label="Rescan Java"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${javaScanning ? 'animate-spin' : ''}`} />
+                  </button>
                 </div>
 
-                {javaMode === 'manual' ? (
-                  <div className="space-y-1.5">
-                    <input
-                      type="text"
-                      value={draft.javaPathOverride ?? ''}
-                      onChange={(e) =>
-                        setDraft((d) => ({ ...d, javaPathOverride: e.target.value }))
-                      }
-                      placeholder="/path/to/bin/java"
-                      className="glass-input h-8 w-full rounded-lg px-3 font-mono-code text-[11.5px]"
-                    />
-                    <p className="font-mono-code text-[10px] text-zinc-500">
-                      Click SAVE to persist the custom Java executable path.
-                    </p>
-                  </div>
-                ) : (
-                  <div className="space-y-2.5">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {TEMURIN_MAJORS.map((major) => {
-                        const installed = javaList.some((j) => j.majorVersion === major);
-                        const busy = downloadingJava === major;
-                        return (
-                          <button
-                            key={major}
-                            type="button"
-                            disabled={busy}
-                            onClick={() => handleDownloadJava(major)}
-                            className={`inline-flex h-7 items-center gap-1 rounded-md border px-2 font-mono-code text-[10px] font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
-                              installed
-                                ? 'border-[#10B981]/35 bg-[#10B981]/12 text-[#10B981]'
-                                : 'border-white/[0.09] text-zinc-300 hover:bg-white/[0.06]'
-                            }`}
-                          >
-                            {busy ? (
-                              <Loader2 className="h-3 w-3 animate-spin" />
-                            ) : installed ? (
-                              <Check className="h-3 w-3" />
-                            ) : (
-                              <Download className="h-3 w-3" />
-                            )}
-                            J{major}
-                          </button>
-                        );
-                      })}
-                      <button
-                        type="button"
-                        onClick={scanJava}
-                        disabled={javaScanning}
-                        className="ml-auto flex h-7 w-7 items-center justify-center rounded-md border border-white/[0.08] text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-100 cursor-pointer"
-                        aria-label="Rescan Java"
-                      >
-                        <RefreshCw className={`h-3 w-3 ${javaScanning ? 'animate-spin' : ''}`} />
-                      </button>
+                <div className="bento-inner min-h-0 flex-1 overflow-y-auto space-y-1.5 p-2.5">
+                  {javaList.length === 0 ? (
+                    <div className="flex h-full items-center justify-center text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-500">
+                      NONE DETECTED
                     </div>
-
-                    {javaList.length > 0 && (
-                      <div className="max-h-[110px] overflow-y-auto space-y-1 rounded-lg border border-white/[0.06] bg-black/30 p-2">
-                        {javaList.map((j) => (
-                          <div
-                            key={j.path}
-                            className="flex items-center justify-between gap-2 font-mono-code text-[10px]"
-                          >
-                            <span className="truncate text-zinc-300" title={j.path}>
-                              J{j.majorVersion} • {j.vendor} ({j.versionString})
-                            </span>
-                            {j.isManaged && (
-                              <span className="shrink-0 rounded bg-white/[0.07] px-1.5 py-[1px] text-[8.5px] uppercase text-zinc-400">
-                                MANAGED
-                              </span>
-                            )}
-                          </div>
-                        ))}
+                  ) : (
+                    javaList.map((j) => (
+                      <div
+                        key={j.path}
+                        className="flex items-center justify-between gap-2 rounded-[8px] px-2 py-1 text-[11px] tabular-nums hover:bg-white/[0.03]"
+                      >
+                        <span className="truncate text-zinc-200" title={j.path}>
+                          J{j.majorVersion} · {j.vendor} ({j.versionString})
+                        </span>
+                        {j.isManaged && (
+                          <span className="shrink-0 rounded-[5px] bg-white/[0.08] px-1.5 py-[1px] text-[8.5px] font-semibold uppercase text-zinc-300">
+                            MANAGED
+                          </span>
+                        )}
                       </div>
-                    )}
-                  </div>
-                )}
-              </section>
+                    ))
+                  )}
+                </div>
+              </>
+            )}
+          </BentoCard>
+
+          <BentoCard as="section" className="shrink-0 p-5 space-y-3.5">
+            <div className="text-[10.5px] font-semibold uppercase tracking-[0.16em] text-zinc-400">
+              DOWNLOADS &amp; LAUNCHER
             </div>
-          </div>
+
+            <div className="flex items-center justify-between gap-3">
+              <label
+                htmlFor="settings-threads"
+                className="text-[10.5px] font-semibold uppercase tracking-[0.12em] text-zinc-300"
+              >
+                CONCURRENT THREADS
+              </label>
+              <div className="flex items-center gap-2.5">
+                <span className="text-[10px] text-zinc-500 tabular-nums">2 – 32</span>
+                <input
+                  id="settings-threads"
+                  type="number"
+                  min={2}
+                  max={32}
+                  value={draft.maxConcurrentDownloads}
+                  onChange={(e) =>
+                    setDraft((d) => ({
+                      ...d,
+                      maxConcurrentDownloads: Math.max(
+                        2,
+                        Math.min(32, Number(e.target.value) || 8)
+                      ),
+                    }))
+                  }
+                  className="bento-input h-8 w-20 px-2.5 text-center text-[11.5px] font-semibold tabular-nums"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 border-t border-white/[0.08] pt-3.5 tabular-nums">
+              <div className="bento-inner px-3 py-2">
+                <div className="text-[9px] font-semibold uppercase tracking-[0.14em] text-zinc-500">
+                  VERSION
+                </div>
+                <div className="mt-0.5 text-[12px] font-semibold text-white">
+                  {appVersion ? `v${appVersion}` : '—'}
+                </div>
+              </div>
+              <div className="bento-inner px-3 py-2">
+                <div className="text-[9px] font-semibold uppercase tracking-[0.14em] text-zinc-500">
+                  COMMAND PALETTE
+                </div>
+                <div className="mt-0.5 text-[12px] font-semibold text-white">CTRL + K</div>
+              </div>
+            </div>
+
+            <p className="border-t border-white/[0.06] pt-3 text-[11px] leading-relaxed text-[rgba(255,255,255,0.38)]">
+              NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.
+            </p>
+          </BentoCard>
         </div>
       </div>
     </div>

@@ -4,6 +4,7 @@ import { Sidebar } from './components/Sidebar';
 import { TitleBar } from './components/TitleBar';
 import { InstanceModal } from './components/InstanceModal';
 import { MicrosoftLoginModal } from './components/MicrosoftLoginModal';
+import { CommandPalette } from './components/CommandPalette';
 import { HomeView } from './views/HomeView';
 import { PacksView } from './views/PacksView';
 import { InstancesView } from './views/InstancesView';
@@ -20,6 +21,7 @@ import type {
   LauncherSettings,
   LaunchState,
   NavTab,
+  SignaturePack,
   SignatureProgressEvent,
   UpdateInstanceRequest,
 } from './types/launcher';
@@ -36,6 +38,9 @@ export function App() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [settings, setSettings] = useState<LauncherSettings>(DEFAULT_SETTINGS);
+  const [packs, setPacks] = useState<SignaturePack[]>([]);
+  const [installingPackIds, setInstallingPackIds] = useState<Set<string>>(new Set());
+  const [packErrors, setPackErrors] = useState<Record<string, string>>({});
   const [launchState, setLaunchState] = useState<LaunchState>({
     state: 'Idle',
     instanceId: null,
@@ -50,6 +55,7 @@ export function App() {
   const [editingInstance, setEditingInstance] = useState<Instance | null>(null);
   const [msModalOpen, setMsModalOpen] = useState(false);
   const [msError, setMsError] = useState<string | null>(null);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const toastTimersRef = useRef<number[]>([]);
 
@@ -68,6 +74,17 @@ export function App() {
       toastTimersRef.current.forEach((id) => window.clearTimeout(id));
       toastTimersRef.current = [];
     };
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
   const refreshInstances = useCallback(async () => {
@@ -89,6 +106,10 @@ export function App() {
     api.getSettings().then(setSettings).catch(() => {});
     api.getLaunchState().then(setLaunchState).catch(() => {});
     api.getConsoleHistory().then(setLogs).catch(() => {});
+    api
+      .getSignaturePacks()
+      .then(setPacks)
+      .catch(() => setPacks([]));
 
     let active = true;
     const unsubs: Array<() => void> = [];
@@ -135,7 +156,7 @@ export function App() {
         setMsError(null);
         setMsModalOpen(false);
         refreshAccounts().catch(() => {});
-        notify(`${account.username} • ONLINE`);
+        notify(`${account.username} · ONLINE`);
       })
       .then((u) => (active ? unsubs.push(u) : u()))
       .catch(() => {});
@@ -182,14 +203,49 @@ export function App() {
 
   const errorCount = useMemo(() => logs.filter((l) => l.level === 'ERROR').length, [logs]);
 
-  const handlePackInstallSettled = useCallback((packId: string) => {
-    setPackProgress((prev) => {
+  const handleDismissPackError = useCallback((packId: string) => {
+    setPackErrors((prev) => {
       if (!(packId in prev)) return prev;
       const next = { ...prev };
       delete next[packId];
       return next;
     });
   }, []);
+
+  const handleInstallPack = useCallback(
+    async (pack: SignaturePack, includeOptional = true) => {
+      handleDismissPackError(pack.id);
+      setInstallingPackIds((prev) => new Set(prev).add(pack.id));
+      try {
+        const res = await api.installSignaturePack(pack.id, includeOptional);
+        await refreshInstances();
+        setSelectedId(res.instance.id);
+        notify(
+          res.skippedOptional.length > 0
+            ? `INSTALLED ${res.instance.name} (${res.skippedOptional.length} OPT SKIPPED)`
+            : `INSTALLED ${res.instance.name}`
+        );
+      } catch (err) {
+        const message = formatError(err, 'INSTALL FAILED');
+        console.error(`[Packs] Failed to install ${pack.id}:`, err);
+        setPackErrors((prev) => ({ ...prev, [pack.id]: message }));
+        notify(message, 'error');
+      } finally {
+        setPackProgress((prev) => {
+          if (!(pack.id in prev)) return prev;
+          const next = { ...prev };
+          delete next[pack.id];
+          return next;
+        });
+        setInstallingPackIds((prev) => {
+          const next = new Set(prev);
+          next.delete(pack.id);
+          return next;
+        });
+      }
+    },
+    [handleDismissPackError, notify, refreshInstances]
+  );
 
   const handleSwitchAccount = async (accountId: string) => {
     try {
@@ -269,52 +325,54 @@ export function App() {
   };
 
   return (
-    <div
-      className="relative flex h-screen w-screen overflow-hidden text-zinc-100"
-      style={{ backgroundColor: 'var(--ll-canvas)' }}
-    >
-      {/* Slim 64px Icon Rail */}
-      <Sidebar
-        activeTab={activeTab}
-        onSelectTab={setActiveTab}
-        accounts={accounts}
-        activeAccount={activeAccount}
-        onSwitchAccount={handleSwitchAccount}
-        onOpenMsLogin={() => {
-          setMsError(null);
-          setMsModalOpen(true);
-        }}
+    <div className="bento-backdrop relative flex h-screen w-screen flex-col overflow-hidden text-zinc-100">
+      <TitleBar
         launchState={launchState}
-        errorCount={errorCount}
+        downloadProgress={downloadProgress}
+        packProgress={packProgress}
+        onSelectTab={setActiveTab}
+        onOpenPalette={() => setPaletteOpen(true)}
       />
 
-      {/* Main Column */}
-      <div className="relative z-10 flex min-w-0 flex-1 flex-col overflow-hidden">
-        <TitleBar
-          instancesCount={instances.length}
+      <div className="relative z-10 flex min-h-0 flex-1 gap-3 px-3 pb-3 pt-1 overflow-hidden">
+        {/* Detached Floating Monochrome Glass Rail */}
+        <Sidebar
+          activeTab={activeTab}
+          onSelectTab={setActiveTab}
           accounts={accounts}
           activeAccount={activeAccount}
-          launchState={launchState}
-          downloadProgress={downloadProgress}
-          onSelectTab={setActiveTab}
           onSwitchAccount={handleSwitchAccount}
           onOpenMsLogin={() => {
             setMsError(null);
             setMsModalOpen(true);
           }}
+          launchState={launchState}
+          errorCount={errorCount}
         />
 
-        <main className="min-h-0 flex-1 overflow-hidden">
+        {/* Main Bento Canvas */}
+        <main className="min-h-0 min-w-0 flex-1 overflow-hidden">
           {activeTab === 'home' && (
             <HomeView
               instances={instances}
               selectedInstance={selectedInstance}
+              accounts={accounts}
               activeAccount={activeAccount}
+              packs={packs}
+              installingPackIds={installingPackIds}
+              packProgress={packProgress}
+              logs={logs}
               onSelectInstance={setSelectedId}
+              onSwitchAccount={handleSwitchAccount}
+              onOpenMsLogin={() => {
+                setMsError(null);
+                setMsModalOpen(true);
+              }}
               onNewInstance={() => {
                 setEditingInstance(null);
                 setModalOpen(true);
               }}
+              onInstallPack={(pack) => handleInstallPack(pack, true)}
               onLaunch={handleLaunch}
               onKill={handleKill}
               onOpenFolder={handleOpenFolder}
@@ -326,21 +384,15 @@ export function App() {
 
           {activeTab === 'packs' && (
             <PacksView
+              packs={packs}
               instances={instances}
               launchState={launchState}
               packProgress={packProgress}
-              onPackInstallSettled={handlePackInstallSettled}
-              onInstalled={(inst, skipped) => {
-                refreshInstances().catch(() => {});
-                setSelectedId(inst.id);
-                notify(
-                  skipped > 0
-                    ? `INSTALLED ${inst.name} (${skipped} OPT SKIPPED)`
-                    : `INSTALLED ${inst.name}`
-                );
-              }}
+              installingIds={installingPackIds}
+              packErrors={packErrors}
+              onDismissError={handleDismissPackError}
+              onInstallPack={handleInstallPack}
               onPlayPack={handleLaunch}
-              onNotify={notify}
             />
           )}
 
@@ -378,6 +430,8 @@ export function App() {
             <ConsoleView
               logs={logs}
               launchState={launchState}
+              selectedInstance={selectedInstance}
+              onLaunch={handleLaunch}
               onClear={handleClearConsole}
               onKill={handleKill}
             />
@@ -417,25 +471,48 @@ export function App() {
         }}
       />
 
-      {/* Minimal Toast Stack */}
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        activeTab={activeTab}
+        instances={instances}
+        selectedInstanceId={selectedInstance?.id ?? null}
+        packs={packs}
+        launchState={launchState}
+        onSelectTab={setActiveTab}
+        onSelectInstance={setSelectedId}
+        onLaunchInstance={handleLaunch}
+        onKillInstance={handleKill}
+        onNewInstance={() => {
+          setEditingInstance(null);
+          setModalOpen(true);
+        }}
+        onOpenMsLogin={() => {
+          setMsError(null);
+          setMsModalOpen(true);
+        }}
+        onInstallPack={(pack) => handleInstallPack(pack, true)}
+      />
+
+      {/* Minimal Monochrome Toast Stack */}
       <div className="pointer-events-none fixed bottom-5 right-5 z-50 flex flex-col gap-1.5">
         {toasts.map((t) => (
           <div
             key={t.id}
-            className={`glass-popover pointer-events-auto flex items-center gap-2 rounded-lg px-3 py-2 font-mono-code text-[10.5px] font-semibold uppercase tracking-wider ${
-              t.type === 'error' ? 'border-[#EF4444]/40 text-red-200' : 'text-zinc-100'
+            className={`bento-popover pointer-events-auto flex items-center gap-2 rounded-[12px] px-3 py-2 text-[10.5px] font-semibold uppercase tracking-wider ${
+              t.type === 'error' ? 'border-red-500/40 text-red-200' : 'text-zinc-100'
             }`}
           >
             {t.type === 'error' ? (
-              <AlertCircle className="h-3.5 w-3.5 shrink-0 text-[#EF4444]" />
+              <AlertCircle className="h-3.5 w-3.5 shrink-0 text-[#f87171]" />
             ) : (
-              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[var(--ll-accent)]" />
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#34d399]" />
             )}
             <span className="max-w-[260px] truncate">{t.message}</span>
             <button
               type="button"
               onClick={() => setToasts((prev) => prev.filter((item) => item.id !== t.id))}
-              className="ml-1 text-zinc-500 hover:text-zinc-200 cursor-pointer"
+              className="ml-1 text-zinc-500 hover:text-white cursor-pointer"
               aria-label="Dismiss"
             >
               <X className="h-3 w-3" />

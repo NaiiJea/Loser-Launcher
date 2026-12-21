@@ -1,27 +1,36 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Copy, Check, Search, Trash2 } from 'lucide-react';
-import type { ConsoleLogEvent, LogLevel } from '../types/launcher';
+import { Copy, Check, Search, Trash2, Play, Terminal } from 'lucide-react';
+import type { ConsoleLogEvent, Instance, LaunchState, LogLevel } from '../types/launcher';
 
 interface ConsolePanelProps {
   logs: ConsoleLogEvent[];
+  launchState?: LaunchState;
+  selectedInstance?: Instance | null;
+  onLaunch?: (id: string) => void;
   onClear: () => void;
 }
 
 const LEVEL_STYLES: Record<LogLevel, string> = {
   INFO: 'text-zinc-300',
-  WARN: 'text-[#F59E0B]',
-  ERROR: 'text-[#EF4444]',
+  WARN: 'text-[#fbbf24]',
+  ERROR: 'text-[#f87171]',
   DEBUG: 'text-zinc-500',
 };
 
 const LEVEL_BADGES: Record<LogLevel, string> = {
   INFO: 'bg-white/[0.06] text-zinc-400',
-  WARN: 'bg-[#F59E0B]/15 text-[#F59E0B]',
-  ERROR: 'bg-[#EF4444]/15 text-[#EF4444]',
+  WARN: 'bg-[#fbbf24]/15 text-[#fbbf24]',
+  ERROR: 'bg-[#f87171]/15 text-[#f87171]',
   DEBUG: 'bg-white/[0.04] text-zinc-500',
 };
 
-export function ConsolePanel({ logs, onClear }: ConsolePanelProps) {
+export function ConsolePanel({
+  logs,
+  launchState,
+  selectedInstance,
+  onLaunch,
+  onClear,
+}: ConsolePanelProps) {
   const [filterLevel, setFilterLevel] = useState<'ALL' | LogLevel>('ALL');
   const [search, setSearch] = useState('');
   const [autoScroll, setAutoScroll] = useState(true);
@@ -69,18 +78,23 @@ export function ConsolePanel({ logs, onClear }: ConsolePanelProps) {
     }
   };
 
+  const canQuickLaunch =
+    Boolean(selectedInstance) &&
+    Boolean(onLaunch) &&
+    (!launchState || launchState.state === 'Idle' || launchState.state === 'Crashed');
+
   return (
-    <div className="flex h-full flex-col bg-[#08080A]/60">
-      <div className="flex flex-wrap items-center gap-2 border-b border-white/[0.07] px-4 py-2.5">
-        <div className="flex items-center gap-0.5 rounded-lg bg-black/40 p-0.5 border border-white/[0.07]">
+    <div className="flex h-full flex-col bg-black/40">
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-white/[0.08] px-4 py-2.5">
+        <div className="bento-inner flex items-center gap-0.5 p-0.5">
           {(['ALL', 'INFO', 'WARN', 'ERROR'] as const).map((lvl) => (
             <button
               key={lvl}
               type="button"
               onClick={() => setFilterLevel(lvl)}
-              className={`rounded-md px-2 py-1 font-mono-code text-[10px] font-semibold tracking-wider transition-colors cursor-pointer ${
+              className={`rounded-[8px] px-2.5 py-1 text-[10px] font-semibold tracking-wider transition-colors cursor-pointer ${
                 filterLevel === lvl
-                  ? 'bg-white/[0.1] text-[var(--ll-accent)]'
+                  ? 'bg-white/[0.12] text-white'
                   : 'text-zinc-500 hover:text-zinc-200'
               }`}
             >
@@ -96,7 +110,7 @@ export function ConsolePanel({ logs, onClear }: ConsolePanelProps) {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="FILTER"
-            className="glass-input h-7 w-full rounded-md pl-8 pr-2 font-mono-code text-[10.5px] tracking-wider"
+            className="bento-input h-7 w-full pl-8 pr-2 text-[10.5px] font-medium tracking-wider"
           />
         </div>
 
@@ -104,10 +118,10 @@ export function ConsolePanel({ logs, onClear }: ConsolePanelProps) {
           <button
             type="button"
             onClick={() => setAutoScroll((v) => !v)}
-            className={`rounded-md border px-2.5 py-1 font-mono-code text-[10px] font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
+            className={`rounded-[8px] border px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
               autoScroll
-                ? 'border-[var(--ll-accent)]/45 accent-tint-soft'
-                : 'border-white/[0.08] text-zinc-500 hover:text-zinc-200'
+                ? 'bento-pill-accent'
+                : 'border-white/[0.09] text-zinc-500 hover:text-white'
             }`}
           >
             SCROLL
@@ -115,15 +129,15 @@ export function ConsolePanel({ logs, onClear }: ConsolePanelProps) {
           <button
             type="button"
             onClick={handleCopy}
-            className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.08] px-2.5 py-1 font-mono-code text-[10px] font-semibold uppercase tracking-wider text-zinc-300 hover:bg-white/[0.06] transition-colors cursor-pointer"
+            className="bento-btn-ghost inline-flex items-center gap-1.5 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider cursor-pointer"
           >
-            {copied ? <Check className="h-3 w-3 text-[var(--ll-accent)]" /> : <Copy className="h-3 w-3" />}
-            {copied ? 'COPIED' : 'COPY LOG'}
+            {copied ? <Check className="h-3 w-3 text-white" /> : <Copy className="h-3 w-3" />}
+            {copied ? 'COPIED' : 'COPY'}
           </button>
           <button
             type="button"
             onClick={onClear}
-            className="inline-flex items-center gap-1 rounded-md border border-white/[0.08] px-2.5 py-1 font-mono-code text-[10px] font-semibold uppercase tracking-wider text-zinc-400 hover:border-[#EF4444]/40 hover:text-[#EF4444] transition-colors cursor-pointer"
+            className="bento-btn-ghost inline-flex items-center gap-1 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-400 hover:border-[#f87171]/40 hover:text-[#f87171] cursor-pointer"
           >
             <Trash2 className="h-3 w-3" />
             CLEAR
@@ -131,20 +145,37 @@ export function ConsolePanel({ logs, onClear }: ConsolePanelProps) {
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto px-4 py-3 font-mono-code text-[11.5px] leading-[1.65]">
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3 text-[11.5px] leading-[1.65] tabular-nums">
         {filtered.length === 0 ? (
-          <div className="flex h-full items-center justify-center font-mono-code text-[11px] uppercase tracking-[0.16em] text-zinc-600">
-            NO OUTPUT
+          <div className="flex h-full flex-col items-center justify-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-[12px] border border-white/[0.08] bg-white/[0.04] text-zinc-400">
+              <Terminal className="h-4 w-4" strokeWidth={1.6} />
+            </div>
+            <span className="text-[11px] font-semibold uppercase tracking-[0.16em] text-zinc-500">
+              {launchState ? `${launchState.state.toUpperCase()} — NO OUTPUT` : 'NO OUTPUT'}
+            </span>
+            {canQuickLaunch && selectedInstance && onLaunch && (
+              <button
+                type="button"
+                onClick={() => onLaunch(selectedInstance.id)}
+                className="bento-btn-accent inline-flex h-8 items-center gap-1.5 px-4 text-[10.5px] font-bold uppercase tracking-[0.14em] cursor-pointer"
+              >
+                <Play className="h-3 w-3 fill-current" />
+                LAUNCH {selectedInstance.name}
+              </button>
+            )}
           </div>
         ) : (
           filtered.map((entry, idx) => (
             <div
               key={`${entry.timestamp}-${idx}`}
-              className="flex items-start gap-2.5 rounded px-1.5 py-0.5 hover:bg-white/[0.03]"
+              className="flex items-start gap-2.5 rounded-[6px] px-1.5 py-0.5 hover:bg-white/[0.03]"
             >
-              <span className="shrink-0 text-zinc-600 select-none">{entry.timestamp}</span>
+              <span className="shrink-0 text-zinc-600 select-none tabular-nums">
+                {entry.timestamp}
+              </span>
               <span
-                className={`shrink-0 rounded px-1.5 text-[9.5px] font-semibold leading-[1.55] mt-[1px] select-none ${LEVEL_BADGES[entry.level]}`}
+                className={`shrink-0 rounded-[5px] px-1.5 text-[9.5px] font-semibold leading-[1.55] mt-[1px] select-none ${LEVEL_BADGES[entry.level]}`}
               >
                 {entry.level}
               </span>
