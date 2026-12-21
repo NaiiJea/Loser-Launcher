@@ -6,20 +6,11 @@ import {
   SlidersHorizontal,
   FolderOpen,
   Trash2,
-  Upload,
-  Folder,
-  FileArchive,
 } from 'lucide-react';
-import { api, formatPlaytime, isTauriRuntime } from '../lib/tauri';
+import { api, formatPlaytime } from '../lib/tauri';
 import { PackIcon } from '../components/PackIcon';
 import { getVersionThumbnail } from '../lib/versionThumbnails';
-import type {
-  ContentPackItem,
-  ContentPackKind,
-  InstalledMod,
-  Instance,
-  LaunchState,
-} from '../types/launcher';
+import type { InstalledMod, Instance, LaunchState } from '../types/launcher';
 
 interface InstancesViewProps {
   instances: Instance[];
@@ -35,8 +26,6 @@ interface InstancesViewProps {
   onNotify?: (msg: string, type?: 'info' | 'error') => void;
 }
 
-type ContentTab = 'mods' | ContentPackKind;
-
 function formatGb(mb: number): string {
   const gb = mb / 1024;
   return Number.isInteger(gb) ? `${gb} GB` : `${gb.toFixed(1)} GB`;
@@ -47,12 +36,6 @@ function formatBytes(bytes: number): string {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
-
-const CONTENT_TABS: Array<{ id: ContentTab; label: string }> = [
-  { id: 'mods', label: 'MODS' },
-  { id: 'resourcepacks', label: 'RESOURCE PACKS' },
-  { id: 'shaderpacks', label: 'SHADERS' },
-];
 
 export function InstancesView({
   instances,
@@ -69,43 +52,45 @@ export function InstancesView({
 }: InstancesViewProps) {
   const [query, setQuery] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-
-  const [contentTab, setContentTab] = useState<ContentTab>('mods');
   const [mods, setMods] = useState<InstalledMod[]>([]);
-  const [packs, setPacks] = useState<ContentPackItem[]>([]);
-  const [loadingContent, setLoadingContent] = useState(false);
-  const [dragging, setDragging] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [loadingMods, setLoadingMods] = useState(false);
+  const modsReqSeqRef = useRef(0);
 
   const selectedInstance = useMemo(
     () => instances.find((i) => i.id === selectedInstanceId) ?? instances[0] ?? null,
     [instances, selectedInstanceId]
   );
 
-  const loadContent = useCallback(async () => {
+  const loadMods = useCallback(async () => {
+    const seq = ++modsReqSeqRef.current;
     if (!selectedInstance) {
       setMods([]);
-      setPacks([]);
+      setLoadingMods(false);
       return;
     }
-    setLoadingContent(true);
+    setLoadingMods(true);
     try {
-      if (contentTab === 'mods') {
-        setMods(await api.listInstanceMods(selectedInstance.id));
-      } else {
-        setPacks(await api.listContentPacks(selectedInstance.id, contentTab));
+      const list = await api.listInstanceMods(selectedInstance.id);
+      if (modsReqSeqRef.current === seq) {
+        setMods(list);
       }
     } catch {
-      if (contentTab === 'mods') setMods([]);
-      else setPacks([]);
+      if (modsReqSeqRef.current === seq) {
+        setMods([]);
+      }
     } finally {
-      setLoadingContent(false);
+      if (modsReqSeqRef.current === seq) {
+        setLoadingMods(false);
+      }
     }
-  }, [selectedInstance, contentTab]);
+  }, [selectedInstance]);
 
   useEffect(() => {
-    loadContent();
-  }, [loadContent]);
+    loadMods();
+    return () => {
+      modsReqSeqRef.current += 1;
+    };
+  }, [loadMods]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -124,7 +109,7 @@ export function InstancesView({
     if (!selectedInstance) return;
     try {
       await api.toggleInstanceMod(selectedInstance.id, mod.fileName, !mod.enabled);
-      await loadContent();
+      await loadMods();
     } catch (err) {
       onNotify?.(err instanceof Error ? err.message : 'FAILED', 'error');
     }
@@ -134,71 +119,9 @@ export function InstancesView({
     if (!selectedInstance) return;
     try {
       await api.deleteInstanceMod(selectedInstance.id, fileName);
-      await loadContent();
+      await loadMods();
       onInstancesChanged?.();
       onNotify?.('DELETED');
-    } catch (err) {
-      onNotify?.(err instanceof Error ? err.message : 'FAILED', 'error');
-    }
-  };
-
-  const handleImportClick = async () => {
-    if (!selectedInstance || contentTab === 'mods') return;
-    if (isTauriRuntime()) {
-      try {
-        const added = await api.importContentPack(selectedInstance.id, contentTab, null);
-        if (added) {
-          await loadContent();
-          onNotify?.(`IMPORTED ${added.fileName}`);
-        }
-      } catch (err) {
-        onNotify?.(err instanceof Error ? err.message : 'IMPORT FAILED', 'error');
-      }
-      return;
-    }
-    fileInputRef.current?.click();
-  };
-
-  const handleMockImportFiles = async (files: FileList | null) => {
-    if (!files || !selectedInstance || contentTab === 'mods') return;
-    let count = 0;
-    for (const file of Array.from(files)) {
-      if (!file.name.toLowerCase().endsWith('.zip')) continue;
-      try {
-        await api.importContentPack(selectedInstance.id, contentTab, null, file.name);
-        count++;
-      } catch {
-        // Ignore individual failure in batch
-      }
-    }
-    if (count > 0) {
-      await loadContent();
-      onNotify?.(`IMPORTED ${count}`);
-    } else {
-      onNotify?.('ZIP ONLY', 'error');
-    }
-  };
-
-  const handleDeletePack = async (fileName: string) => {
-    if (!selectedInstance || contentTab === 'mods') return;
-    try {
-      await api.deleteContentPack(selectedInstance.id, contentTab, fileName);
-      await loadContent();
-      onNotify?.('DELETED');
-    } catch (err) {
-      onNotify?.(err instanceof Error ? err.message : 'FAILED', 'error');
-    }
-  };
-
-  const handleOpenPackFolder = async () => {
-    if (!selectedInstance) return;
-    if (contentTab === 'mods') {
-      onOpenFolder(selectedInstance.id);
-      return;
-    }
-    try {
-      await api.openContentFolder(selectedInstance.id, contentTab);
-      onNotify?.('FOLDER OPENED');
     } catch (err) {
       onNotify?.(err instanceof Error ? err.message : 'FAILED', 'error');
     }
@@ -259,12 +182,9 @@ export function InstancesView({
                     key={inst.id}
                     onClick={() => onSelect(inst.id)}
                     className={`flex flex-col justify-between rounded-xl border overflow-hidden cursor-pointer transition-all ${
-                      isSelected
-                        ? 'll-card-active'
-                        : 'll-card hover:border-white/[0.16]'
+                      isSelected ? 'll-card-active' : 'll-card hover:border-white/[0.16]'
                     }`}
                   >
-                    {/* Version Thumbnail Banner */}
                     <div className="relative h-20 w-full overflow-hidden border-b border-white/[0.07] bg-black">
                       <img
                         src={thumb.src}
@@ -381,182 +301,83 @@ export function InstancesView({
           )}
         </div>
 
-        {/* Selected Profile Content Drawer (MODS | RESOURCE PACKS | SHADERS) */}
+        {/* Selected Profile Mods Drawer */}
         {selectedInstance && (
-          <div
-            onDragOver={(e) => {
-              if (contentTab === 'mods') return;
-              e.preventDefault();
-              setDragging(true);
-            }}
-            onDragLeave={() => setDragging(false)}
-            onDrop={(e) => {
-              if (contentTab === 'mods') return;
-              e.preventDefault();
-              setDragging(false);
-              handleMockImportFiles(e.dataTransfer.files);
-            }}
-            className={`flex h-[215px] shrink-0 flex-col border-t transition-colors ${
-              dragging
-                ? 'border-[var(--ll-accent)] bg-[var(--ll-accent)]/10'
-                : 'border-white/[0.08] bg-black/30'
-            }`}
-          >
-            {/* Drawer Header & Sub-Tabs */}
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] px-5 py-2">
-              <div className="flex items-center gap-3 min-w-0">
-                <span className="truncate font-display text-[11.5px] font-bold uppercase tracking-[0.12em] text-zinc-200 max-w-[180px]">
+          <div className="flex h-[205px] shrink-0 flex-col border-t border-white/[0.08] bg-black/30">
+            <div className="flex items-center justify-between gap-2 border-b border-white/[0.06] px-5 py-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="truncate font-display text-[11.5px] font-bold uppercase tracking-[0.12em] text-zinc-200 max-w-[200px]">
                   {selectedInstance.name}
                 </span>
-                <div className="flex items-center gap-0.5 rounded-md border border-white/[0.08] bg-black/45 p-0.5">
-                  {CONTENT_TABS.map((t) => {
-                    const active = contentTab === t.id;
-                    return (
-                      <button
-                        key={t.id}
-                        id={`profile-tab-${t.id}`}
-                        type="button"
-                        onClick={() => setContentTab(t.id)}
-                        className={`rounded px-2.5 py-1 font-mono-code text-[9.5px] font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
-                          active ? 'accent-btn' : 'text-zinc-500 hover:text-zinc-200'
-                        }`}
-                      >
-                        {t.label}
-                      </button>
-                    );
-                  })}
-                </div>
+                <span className="rounded bg-white/[0.07] px-2 py-0.5 font-mono-code text-[9.5px] font-semibold uppercase tracking-wider text-zinc-400">
+                  MODS ({mods.length})
+                </span>
               </div>
 
-              <div className="flex items-center gap-1.5">
-                {contentTab !== 'mods' && (
-                  <>
-                    <input
-                      ref={fileInputRef}
-                      type="file"
-                      accept=".zip"
-                      multiple
-                      onChange={(e) => {
-                        handleMockImportFiles(e.target.files);
-                        e.target.value = '';
-                      }}
-                      className="hidden"
-                    />
-                    <button
-                      id="content-pack-import-btn"
-                      type="button"
-                      onClick={handleImportClick}
-                      className="accent-btn inline-flex h-7 items-center gap-1 rounded-md px-2.5 font-mono-code text-[9.5px] font-bold uppercase tracking-wider cursor-pointer"
-                    >
-                      <Upload className="h-3 w-3" />
-                      IMPORT
-                    </button>
-                  </>
-                )}
-                <button
-                  id="content-pack-folder-btn"
-                  type="button"
-                  onClick={handleOpenPackFolder}
-                  className="inline-flex h-7 items-center gap-1 rounded-md border border-white/[0.09] px-2.5 font-mono-code text-[9.5px] font-semibold uppercase tracking-wider text-zinc-300 hover:bg-white/[0.07] cursor-pointer"
-                >
-                  <FolderOpen className="h-3 w-3" />
-                  FOLDER
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => onOpenFolder(selectedInstance.id)}
+                className="inline-flex h-7 items-center gap-1 rounded-md border border-white/[0.09] px-2.5 font-mono-code text-[9.5px] font-semibold uppercase tracking-wider text-zinc-300 hover:bg-white/[0.07] cursor-pointer"
+              >
+                <FolderOpen className="h-3 w-3" />
+                FOLDER
+              </button>
             </div>
 
-            {/* Drawer List */}
             <div className="min-h-0 flex-1 overflow-y-auto px-5 py-2.5">
-              {loadingContent ? (
+              {loadingMods ? (
                 <div className="flex h-full items-center justify-center font-mono-code text-[10px] uppercase tracking-[0.14em] text-zinc-500">
                   LOADING...
                 </div>
-              ) : contentTab === 'mods' ? (
-                mods.length === 0 ? (
-                  <div className="flex h-full items-center justify-center font-mono-code text-[10px] uppercase tracking-[0.14em] text-zinc-500">
-                    NO MODS
-                  </div>
-                ) : (
-                  <div className="space-y-1">
-                    {mods.map((mod) => (
-                      <div
-                        key={mod.fileName}
-                        className="flex items-center justify-between gap-3 rounded-lg border border-white/[0.06] bg-black/30 px-3 py-1.5"
-                      >
-                        <div className="min-w-0 flex items-center gap-2.5">
-                          <span
-                            className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                              mod.enabled ? 'bg-[#10B981]' : 'bg-zinc-600'
-                            }`}
-                          />
-                          <span
-                            className={`truncate font-mono-code text-[11px] ${
-                              mod.enabled ? 'text-zinc-200' : 'text-zinc-500 line-through'
-                            }`}
-                          >
-                            {mod.displayName || mod.fileName}
-                          </span>
-                          <span className="shrink-0 font-mono-code text-[9.5px] text-zinc-500">
-                            {formatBytes(mod.sizeBytes)}
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => handleToggleMod(mod)}
-                            className={`rounded border px-2 py-0.5 font-mono-code text-[9.5px] font-bold uppercase tracking-wider transition-colors cursor-pointer ${
-                              mod.enabled
-                                ? 'accent-tint-soft border-transparent'
-                                : 'border-white/[0.1] text-zinc-500 hover:text-zinc-200'
-                            }`}
-                          >
-                            {mod.enabled ? 'ON' : 'OFF'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteMod(mod.fileName)}
-                            className="flex h-6 w-6 items-center justify-center rounded border border-white/[0.08] text-zinc-500 hover:border-[#EF4444]/40 hover:text-[#EF4444] cursor-pointer"
-                            aria-label="Delete mod"
-                          >
-                            <Trash2 className="h-3 w-3" />
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )
-              ) : packs.length === 0 ? (
-                <div className="flex h-full items-center justify-center rounded-lg border border-dashed border-white/[0.12] font-mono-code text-[10px] uppercase tracking-[0.14em] text-zinc-500">
-                  DROP ZIP
+              ) : mods.length === 0 ? (
+                <div className="flex h-full items-center justify-center font-mono-code text-[10px] uppercase tracking-[0.14em] text-zinc-500">
+                  NO MODS
                 </div>
               ) : (
                 <div className="space-y-1">
-                  {packs.map((pack) => (
+                  {mods.map((mod) => (
                     <div
-                      key={pack.fileName}
+                      key={mod.fileName}
                       className="flex items-center justify-between gap-3 rounded-lg border border-white/[0.06] bg-black/30 px-3 py-1.5"
                     >
-                      <div className="min-w-0 flex items-center gap-2">
-                        {pack.isDir ? (
-                          <Folder className="h-3.5 w-3.5 shrink-0 text-[var(--ll-accent)]" />
-                        ) : (
-                          <FileArchive className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-                        )}
-                        <span className="truncate font-mono-code text-[11px] text-zinc-200">
-                          {pack.fileName}
+                      <div className="min-w-0 flex items-center gap-2.5">
+                        <span
+                          className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                            mod.enabled ? 'bg-[#10B981]' : 'bg-zinc-600'
+                          }`}
+                        />
+                        <span
+                          className={`truncate font-mono-code text-[11px] ${
+                            mod.enabled ? 'text-zinc-200' : 'text-zinc-500 line-through'
+                          }`}
+                        >
+                          {mod.displayName || mod.fileName}
                         </span>
                         <span className="shrink-0 font-mono-code text-[9.5px] text-zinc-500">
-                          {pack.isDir ? 'DIR' : formatBytes(pack.sizeBytes)}
+                          {formatBytes(mod.sizeBytes)}
                         </span>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => handleDeletePack(pack.fileName)}
-                        className="flex h-6 w-6 shrink-0 items-center justify-center rounded border border-white/[0.08] text-zinc-500 hover:border-[#EF4444]/40 hover:text-[#EF4444] cursor-pointer"
-                        aria-label="Delete pack"
-                      >
-                        <Trash2 className="h-3 w-3" />
-                      </button>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleToggleMod(mod)}
+                          className={`rounded border px-2 py-0.5 font-mono-code text-[9.5px] font-bold uppercase tracking-wider transition-colors cursor-pointer ${
+                            mod.enabled
+                              ? 'accent-tint-soft border-transparent'
+                              : 'border-white/[0.1] text-zinc-500 hover:text-zinc-200'
+                          }`}
+                        >
+                          {mod.enabled ? 'ON' : 'OFF'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteMod(mod.fileName)}
+                          className="flex h-6 w-6 items-center justify-center rounded border border-white/[0.08] text-zinc-500 hover:border-[#EF4444]/40 hover:text-[#EF4444] cursor-pointer"
+                          aria-label="Delete mod"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>

@@ -1,41 +1,35 @@
-import { convertFileSrc, invoke } from '@tauri-apps/api/core';
+import { getVersion } from '@tauri-apps/api/app';
+import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import type {
   Account,
-  ApplySkinResult,
-  BedrockStatus,
-  ColorTheme,
   ConsoleLogEvent,
-  ContentPackItem,
-  ContentPackKind,
   CreateInstanceRequest,
   DeviceCodePrompt,
   DownloadProgressEvent,
-  FabricLoaderVersion,
   InstalledMod,
+  InstallSignaturePackResult,
   Instance,
   JavaInstallation,
   LauncherSettings,
   LaunchState,
-  InstallSignaturePackResult,
+  LoaderVersionInfo,
   MinecraftVersionInfo,
   ModLoaderKind,
   ModrinthModHit,
   ModrinthSearchResponse,
   MsAuthErrorEvent,
-  SavedSkin,
-  ScreenshotItem,
-  ServerStatus,
   SignaturePack,
   SignatureProgressEvent,
-  UiStyle,
   UpdateInstanceRequest,
 } from '../types/launcher';
 
 export function isTauriRuntime(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 }
+
+const APP_FALLBACK_VERSION = '0.2.2';
 
 // ---------------------------------------------------------------------------
 // Browser Mock Event Bus & Persistence (used when not inside Tauri WebView)
@@ -89,28 +83,17 @@ const STORAGE_KEYS = {
   accounts: 'loser_launcher_mock_accounts_v1',
   settings: 'loser_launcher_mock_settings_v1',
   mods: 'loser_launcher_mock_mods_v1',
-  skins: 'loser_launcher_mock_skins_v1',
-  contentPacks: 'loser_launcher_mock_content_packs_v1',
 };
 
-const DEFAULT_JVM_ARGS =
+export const DEFAULT_JVM_ARGS =
   '-XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=200 -XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC';
 
-const DEFAULT_SETTINGS: LauncherSettings = {
+export const DEFAULT_SETTINGS: LauncherSettings = {
   defaultRamMinMb: 2048,
   defaultRamMaxMb: 4096,
   defaultJvmArgs: DEFAULT_JVM_ARGS,
-  serverStatusIp: 'mc.hypixel.net',
   maxConcurrentDownloads: 12,
-  colorTheme: 'mono',
-  backgroundPreset: 'void',
-  customBackgroundPath: null,
-  backgroundBlur: 0,
-  backgroundDim: 45,
-  uiStyle: 'modern',
-  discordRpcEnabled: true,
-  discordAppId: '1584299417115295836',
-  setupComplete: false,
+  javaPathOverride: null,
 };
 
 function createSeedInstances(): Instance[] {
@@ -141,7 +124,7 @@ function createSeedInstances(): Instance[] {
       loaderVersion: null,
       ramMinMb: 1024,
       ramMaxMb: 2048,
-      jvmArgs: '-XX:+UseConcMarkSweepGC -XX:+CMSIncrementalMode',
+      jvmArgs: '-XX:+UseG1GC -Dsun.rmi.dgc.server.gcInterval=2147483646',
       gameDir: '~/.local/share/loser-launcher/instances/bedwars-classic',
       width: 1280,
       height: 720,
@@ -173,13 +156,38 @@ function createSeedInstances(): Instance[] {
 function createSeedMods(): Record<string, InstalledMod[]> {
   return {
     'inst-daily-fabric': [
-      { fileName: 'sodium-fabric-0.6.5+mc1.21.4.jar', enabled: true, sizeBytes: 1248392, displayName: 'sodium-fabric-0.6.5+mc1.21.4' },
-      { fileName: 'lithium-fabric-0.14.7+mc1.21.4.jar', enabled: true, sizeBytes: 794112, displayName: 'lithium-fabric-0.14.7+mc1.21.4' },
-      { fileName: 'fabric-api-0.114.0+1.21.4.jar', enabled: true, sizeBytes: 2158490, displayName: 'fabric-api-0.114.0+1.21.4' },
+      {
+        fileName: 'sodium-fabric-0.6.5+mc1.21.4.jar',
+        enabled: true,
+        sizeBytes: 1248392,
+        displayName: 'sodium-fabric-0.6.5+mc1.21.4',
+      },
+      {
+        fileName: 'lithium-fabric-0.14.7+mc1.21.4.jar',
+        enabled: true,
+        sizeBytes: 794112,
+        displayName: 'lithium-fabric-0.14.7+mc1.21.4',
+      },
+      {
+        fileName: 'fabric-api-0.114.0+1.21.4.jar',
+        enabled: true,
+        sizeBytes: 2158490,
+        displayName: 'fabric-api-0.114.0+1.21.4',
+      },
     ],
     'inst-perf-lab': [
-      { fileName: 'sodium-fabric-0.6.0+mc1.21.1.jar', enabled: true, sizeBytes: 1184220, displayName: 'sodium-fabric-0.6.0+mc1.21.1' },
-      { fileName: 'ferritecore-7.0.2-fabric.jar.disabled', enabled: false, sizeBytes: 126500, displayName: 'ferritecore-7.0.2-fabric' },
+      {
+        fileName: 'sodium-fabric-0.6.0+mc1.21.1.jar',
+        enabled: true,
+        sizeBytes: 1184220,
+        displayName: 'sodium-fabric-0.6.0+mc1.21.1',
+      },
+      {
+        fileName: 'ferritecore-7.0.2-fabric.jar.disabled',
+        enabled: false,
+        sizeBytes: 126500,
+        displayName: 'ferritecore-7.0.2-fabric',
+      },
     ],
   };
 }
@@ -231,7 +239,6 @@ function loadMockInstances(): Instance[] {
 }
 
 function deterministicMockUuid(username: string): string {
-  // Simple deterministic UUID-formatted hash for offline mock preview (Rust backend uses exact MD5 UUIDv3)
   let h1 = 0x811c9dc5;
   let h2 = 0xdeadbeef;
   const input = `OfflinePlayer:${username}`;
@@ -342,14 +349,14 @@ let mockConsoleHistory: ConsoleLogEvent[] = [
     instanceId: 'launcher',
     stream: 'launcher',
     level: 'INFO',
-    line: '[Loser Launcher] Browser mock mode active — native Rust backend unavailable in standard browser.',
+    line: '[Loser Launcher] Browser preview mode active — native Rust backend unavailable.',
     timestamp: new Date().toLocaleTimeString(),
   },
 ];
 
 let mockJavaList: JavaInstallation[] = [
   {
-    path: '/usr/lib/jvm/temurin-21-jdk/bin/java',
+    path: '/usr/lib/jvm/temurin-21-jre/bin/java',
     majorVersion: 21,
     versionString: '21.0.5+11',
     vendor: 'Eclipse Adoptium',
@@ -383,10 +390,12 @@ function inferJavaMajor(mcVersion: string): number {
 }
 
 function slugifyName(name: string): string {
-  return name
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-|-$/g, '') || 'instance';
+  return (
+    name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '') || 'instance'
+  );
 }
 
 const MOCK_SIGNATURE_PACKS: SignaturePack[] = [
@@ -465,6 +474,16 @@ const MOCK_SIGNATURE_PACKS: SignaturePack[] = [
 // ---------------------------------------------------------------------------
 
 export const api = {
+  // App metadata
+  async getAppVersion(): Promise<string> {
+    if (!isTauriRuntime()) return APP_FALLBACK_VERSION;
+    try {
+      return await getVersion();
+    } catch {
+      return APP_FALLBACK_VERSION;
+    }
+  },
+
   // Instances
   async listInstances(): Promise<Instance[]> {
     if (isTauriRuntime()) return invoke<Instance[]>('list_instances');
@@ -557,32 +576,42 @@ export const api = {
     }
   },
 
-  async getFabricVersions(mcVersion: string): Promise<FabricLoaderVersion[]> {
-    if (isTauriRuntime()) return invoke<FabricLoaderVersion[]>('get_fabric_versions', { mcVersion });
+  async getLoaderVersions(
+    loader: ModLoaderKind,
+    mcVersion: string
+  ): Promise<LoaderVersionInfo[]> {
+    if (loader === 'Vanilla') return [];
+    if (isTauriRuntime()) {
+      return invoke<LoaderVersionInfo[]>('get_loader_versions', { loader, mcVersion });
+    }
+    const endpoint =
+      loader === 'Ornithe'
+        ? `https://meta.ornithemc.net/v3/versions/fabric-loader/${encodeURIComponent(mcVersion)}`
+        : `https://meta.fabricmc.net/v2/versions/loader/${encodeURIComponent(mcVersion)}`;
     try {
-      const res = await fetch(
-        `https://meta.fabricmc.net/v2/versions/loader/${encodeURIComponent(mcVersion)}`
-      );
-      if (!res.ok) throw new Error('fabric fetch failed');
+      const res = await fetch(endpoint);
+      if (!res.ok) throw new Error('loader fetch failed');
       const data = (await res.json()) as Array<{ loader: { version: string; stable: boolean } }>;
       return data.map((d) => ({ version: d.loader.version, stable: d.loader.stable }));
     } catch {
-      return [
-        { version: '0.16.10', stable: true },
-        { version: '0.16.9', stable: true },
-        { version: '0.16.5', stable: true },
-        { version: '0.15.11', stable: true },
-      ];
+      return loader === 'Ornithe'
+        ? [
+            { version: '0.20.1', stable: true },
+            { version: '0.19.4', stable: true },
+          ]
+        : [
+            { version: '0.16.10', stable: true },
+            { version: '0.16.9', stable: true },
+            { version: '0.16.5', stable: true },
+            { version: '0.15.11', stable: true },
+          ];
     }
   },
 
   // Launch & Console
-  async launchInstance(instanceId: string, quickJoinServer?: string | null): Promise<void> {
+  async launchInstance(instanceId: string): Promise<void> {
     if (isTauriRuntime()) {
-      return invoke<void>('launch_instance', {
-        instanceId,
-        quickJoinServer: quickJoinServer ?? null,
-      });
+      return invoke<void>('launch_instance', { instanceId });
     }
     clearMockTimers();
     const instances = loadMockInstances();
@@ -601,21 +630,62 @@ export const api = {
       message: `Preparing ${inst.name} (${inst.mcVersion})`,
       exitCode: null,
     });
-    const joinSuffix = quickJoinServer ? ` | Quick-Join: ${quickJoinServer}` : '';
     emitMockConsole({
       instanceId,
       stream: 'launcher',
       level: 'INFO',
-      line: `[Loser Launcher] Launching "${inst.name}" — MC ${inst.mcVersion} (${inst.loader}) | Java ${javaMajor} | ${inst.ramMinMb}-${inst.ramMaxMb} MB${joinSuffix}`,
+      line: `[Loser Launcher] Launching "${inst.name}" — MC ${inst.mcVersion} (${inst.loader}) | Java ${javaMajor} | ${inst.ramMinMb}-${inst.ramMaxMb} MB`,
       timestamp: nowTime(),
     });
 
-    const stages: Array<{ delay: number; stage: string; current: number; total: number; file: string; bytes: number }> = [
-      { delay: 220, stage: 'Resolving version manifest', current: 1, total: 5, file: `${inst.mcVersion}.json`, bytes: 42_000 },
-      { delay: 560, stage: 'Verifying client JAR (SHA-1)', current: 2, total: 5, file: `${inst.mcVersion}.jar`, bytes: 24_800_000 },
-      { delay: 980, stage: 'Downloading libraries & natives', current: 3, total: 5, file: 'lwjgl-3.3.3-natives.jar', bytes: 18_420_000 },
-      { delay: 1420, stage: 'Syncing asset index', current: 4, total: 5, file: 'minecraft/sounds/ambient/cave.ogg', bytes: 31_200_000 },
-      { delay: 1850, stage: 'Ready', current: 5, total: 5, file: 'Complete', bytes: 31_200_000 },
+    const stages: Array<{
+      delay: number;
+      stage: string;
+      current: number;
+      total: number;
+      file: string;
+      bytes: number;
+    }> = [
+      {
+        delay: 220,
+        stage: 'Resolving version manifest',
+        current: 1,
+        total: 5,
+        file: `${inst.mcVersion}.json`,
+        bytes: 42_000,
+      },
+      {
+        delay: 560,
+        stage: 'Verifying client JAR (SHA-1)',
+        current: 2,
+        total: 5,
+        file: `${inst.mcVersion}.jar`,
+        bytes: 24_800_000,
+      },
+      {
+        delay: 980,
+        stage: 'Downloading libraries & natives',
+        current: 3,
+        total: 5,
+        file: 'lwjgl-3.3.3-natives.jar',
+        bytes: 18_420_000,
+      },
+      {
+        delay: 1420,
+        stage: 'Syncing asset index',
+        current: 4,
+        total: 5,
+        file: 'minecraft/sounds/ambient/cave.ogg',
+        bytes: 31_200_000,
+      },
+      {
+        delay: 1850,
+        stage: 'Ready',
+        current: 5,
+        total: 5,
+        file: 'Complete',
+        bytes: 31_200_000,
+      },
     ];
 
     stages.forEach((s, idx) => {
@@ -660,28 +730,6 @@ export const api = {
         });
       }, 2100)
     );
-
-    const gameLogs: Array<{ delay: number; level: 'INFO' | 'WARN'; line: string }> = [
-      { delay: 2550, level: 'INFO', line: `[${nowTime()}] [Render thread/INFO]: Setting user: ${player}` },
-      { delay: 2950, level: 'INFO', line: `[${nowTime()}] [Render thread/INFO]: Backend library: LWJGL version 3.3.3-snapshot` },
-      { delay: 3350, level: 'WARN', line: `[${nowTime()}] [Render thread/WARN]: Running in browser mock mode — no actual JVM was harmed.` },
-      { delay: 3800, level: 'INFO', line: `[${nowTime()}] [Render thread/INFO]: Sound engine started. (OpenAL Soft)` },
-      { delay: 4250, level: 'INFO', line: `[${nowTime()}] [Render thread/INFO]: Created: 1024x512x4 minecraft:textures/atlas/blocks.png-atlas` },
-    ];
-
-    gameLogs.forEach((l) => {
-      mockTimers.push(
-        window.setTimeout(() => {
-          emitMockConsole({
-            instanceId,
-            stream: 'stdout',
-            level: l.level,
-            line: l.line,
-            timestamp: nowTime(),
-          });
-        }, l.delay)
-      );
-    });
   },
 
   async killInstance(): Promise<void> {
@@ -728,14 +776,7 @@ export const api = {
     if (isTauriRuntime()) {
       return invoke<JavaInstallation>('download_java_runtime', { majorVersion });
     }
-    emitMockConsole({
-      instanceId: 'launcher',
-      stream: 'launcher',
-      level: 'INFO',
-      line: `[Java Manager] Downloading Eclipse Temurin JRE ${majorVersion} (mock)...`,
-      timestamp: nowTime(),
-    });
-    await new Promise((r) => setTimeout(r, 700));
+    await new Promise((r) => setTimeout(r, 500));
     const existing = mockJavaList.find((j) => j.majorVersion === majorVersion);
     if (existing) return existing;
     const added: JavaInstallation = {
@@ -749,7 +790,7 @@ export const api = {
     return added;
   },
 
-  // Accounts & Auth (powered by portablemc::msa in native builds)
+  // Accounts & Auth
   async getAccounts(): Promise<Account[]> {
     if (isTauriRuntime()) return invoke<Account[]>('get_accounts');
     return readStorage<Account[]>(STORAGE_KEYS.accounts, createSeedAccounts());
@@ -804,7 +845,6 @@ export const api = {
       window.clearTimeout(mockMsLoginTimer);
       mockMsLoginTimer = null;
     }
-    // Simulate background Microsoft Device Code completion after ~3.5s in browser preview
     mockMsLoginTimer = window.setTimeout(() => {
       mockMsLoginTimer = null;
       const list = readStorage<Account[]>(STORAGE_KEYS.accounts, createSeedAccounts());
@@ -830,6 +870,17 @@ export const api = {
       expiresIn: 900,
       message: 'To sign in, open https://www.microsoft.com/link and enter the code L0SR-7K9M.',
     };
+  },
+
+  async cancelMsLogin(): Promise<void> {
+    if (isTauriRuntime()) {
+      await invoke<void>('cancel_ms_login');
+      return;
+    }
+    if (mockMsLoginTimer !== null) {
+      window.clearTimeout(mockMsLoginTimer);
+      mockMsLoginTimer = null;
+    }
   },
 
   async refreshActiveAccount(): Promise<Account> {
@@ -921,9 +972,8 @@ export const api = {
     const list = mods[instanceId] ?? [];
     const fallback = FALLBACK_MODS.find((m) => m.projectId === projectId);
     const fileName = `${fallback?.slug ?? projectId}-mock.jar`;
-    if (list.some((m) => m.fileName === fileName)) {
-      return list.find((m) => m.fileName === fileName)!;
-    }
+    const existing = list.find((m) => m.fileName === fileName);
+    if (existing) return existing;
     const added: InstalledMod = {
       fileName,
       enabled: true,
@@ -974,73 +1024,29 @@ export const api = {
     writeStorage(STORAGE_KEYS.mods, mods);
   },
 
-  // Settings & Server Status
+  // Settings
   async getSettings(): Promise<LauncherSettings> {
     if (isTauriRuntime()) {
       const loaded = await invoke<LauncherSettings>('get_settings');
-      const merged = { ...DEFAULT_SETTINGS, ...loaded };
-      applyThemeAttributes(merged.colorTheme, merged.uiStyle);
-      return merged;
+      return { ...DEFAULT_SETTINGS, ...loaded };
     }
-    const merged = { ...DEFAULT_SETTINGS, ...readStorage(STORAGE_KEYS.settings, DEFAULT_SETTINGS) };
-    applyThemeAttributes(merged.colorTheme, merged.uiStyle);
-    return merged;
+    return { ...DEFAULT_SETTINGS, ...readStorage(STORAGE_KEYS.settings, DEFAULT_SETTINGS) };
   },
 
   async saveSettings(settings: LauncherSettings): Promise<LauncherSettings> {
-    applyThemeAttributes(settings.colorTheme, settings.uiStyle);
     if (isTauriRuntime()) return invoke<LauncherSettings>('save_settings', { settings });
-    writeStorage(STORAGE_KEYS.settings, settings);
-    return settings;
-  },
-
-  async pickBackgroundImage(): Promise<string | null> {
-    if (isTauriRuntime()) return invoke<string | null>('pick_background_image');
-    return null;
-  },
-
-  async fetchServerStatus(ip: string): Promise<ServerStatus> {
-    if (isTauriRuntime()) return invoke<ServerStatus>('fetch_server_status', { ip });
-    const cleaned = ip.trim();
-    if (!cleaned) {
-      return {
-        ip: '',
-        online: false,
-        hostname: null,
-        motd: 'Enter a server address',
-        playersOnline: 0,
-        playersMax: 0,
-        version: null,
-        icon: null,
-      };
-    }
-    try {
-      const res = await fetch(`https://api.mcsrvstat.us/3/${encodeURIComponent(cleaned)}`);
-      if (!res.ok) throw new Error('status fetch failed');
-      const data = await res.json();
-      const motdLines = Array.isArray(data?.motd?.clean) ? (data.motd.clean as string[]) : [];
-      return {
-        ip: cleaned,
-        online: Boolean(data.online),
-        hostname: (data.hostname as string | null) ?? cleaned,
-        motd: motdLines.join(' ').trim() || null,
-        playersOnline: Number(data?.players?.online ?? 0),
-        playersMax: Number(data?.players?.max ?? 0),
-        version: (data.version as string | null) ?? null,
-        icon: (data.icon as string | null) ?? null,
-      };
-    } catch {
-      return {
-        ip: cleaned,
-        online: true,
-        hostname: cleaned,
-        motd: 'Offline preview fallback — live query blocked in this sandbox',
-        playersOnline: 42069,
-        playersMax: 200000,
-        version: '1.8.x – 1.21.x',
-        icon: null,
-      };
-    }
+    const sanitized: LauncherSettings = {
+      defaultRamMinMb: Math.max(512, Math.min(32768, settings.defaultRamMinMb)),
+      defaultRamMaxMb: Math.max(
+        Math.max(512, Math.min(32768, settings.defaultRamMinMb)),
+        Math.min(32768, settings.defaultRamMaxMb)
+      ),
+      defaultJvmArgs: settings.defaultJvmArgs.trim(),
+      maxConcurrentDownloads: Math.max(2, Math.min(32, settings.maxConcurrentDownloads)),
+      javaPathOverride: settings.javaPathOverride?.trim() || null,
+    };
+    writeStorage(STORAGE_KEYS.settings, sanitized);
+    return sanitized;
   },
 
   // Event Subscriptions
@@ -1094,7 +1100,7 @@ export const api = {
     };
   },
 
-  // Signature Packs (curated 1-click client packs)
+  // Signature Packs
   async getSignaturePacks(): Promise<SignaturePack[]> {
     if (isTauriRuntime()) return invoke<SignaturePack[]>('get_signature_packs');
     return MOCK_SIGNATURE_PACKS;
@@ -1129,7 +1135,7 @@ export const api = {
         percent,
         done: false,
       });
-      await new Promise((r) => setTimeout(r, 260));
+      await new Promise((r) => setTimeout(r, 220));
       installedMods.push({
         fileName: `${mod.slug}-${pack.mcVersion}.jar`,
         enabled: true,
@@ -1198,295 +1204,22 @@ export const api = {
     };
   },
 
-  // Windows 11 Bedrock Edition
-  async getBedrockStatus(): Promise<BedrockStatus> {
-    if (isTauriRuntime()) return invoke<BedrockStatus>('get_bedrock_status');
-    return {
-      available: true,
-      comMojangPath: '%LOCALAPPDATA%\\Packages\\Microsoft.MinecraftUWP_8wekyb3d8bbwe\\LocalState\\games\\com.mojang',
-    };
-  },
-
-  async launchBedrock(): Promise<void> {
-    if (isTauriRuntime()) return invoke<void>('launch_bedrock');
-    emitMockConsole({
-      instanceId: 'bedrock',
-      stream: 'launcher',
-      level: 'INFO',
-      line: '[Bedrock] Would launch minecraft:// protocol URI (mock)',
-      timestamp: nowTime(),
-    });
-  },
-
-  async launchBedrockServer(name: string, ip: string, port: number): Promise<void> {
-    if (isTauriRuntime()) return invoke<void>('launch_bedrock_server', { name, ip, port });
-    emitMockConsole({
-      instanceId: 'bedrock',
-      stream: 'launcher',
-      level: 'INFO',
-      line: `[Bedrock] Quick-join minecraft://?addExternalServer=${name}|${ip}:${port} (mock)`,
-      timestamp: nowTime(),
-    });
-  },
-
-  async openBedrockFolder(): Promise<void> {
-    if (isTauriRuntime()) return invoke<void>('open_bedrock_folder');
-    emitMockConsole({
-      instanceId: 'bedrock',
-      stream: 'launcher',
-      level: 'INFO',
-      line: '[Bedrock] Would open com.mojang folder in Explorer (mock)',
-      timestamp: nowTime(),
-    });
-  },
-
-  // Resource Packs & Shaders
-  async listContentPacks(instanceId: string, kind: ContentPackKind): Promise<ContentPackItem[]> {
-    if (isTauriRuntime()) {
-      return invoke<ContentPackItem[]>('list_content_packs', { instanceId, kind });
-    }
-    const all = readStorage<Record<string, ContentPackItem[]>>(STORAGE_KEYS.contentPacks, {
-      'inst-daily-fabric:resourcepacks': [
-        { fileName: 'VanillaTweaks-1.21.zip', isDir: false, sizeBytes: 2_840_000 },
-        { fileName: 'Faithful32x.zip', isDir: false, sizeBytes: 14_200_000 },
-      ],
-      'inst-daily-fabric:shaderpacks': [
-        { fileName: 'ComplementaryReimagined_r5.3.zip', isDir: false, sizeBytes: 482_000 },
-        { fileName: 'BSL_v8.4.zip', isDir: false, sizeBytes: 1_120_000 },
-      ],
-      'inst-bedwars-189:resourcepacks': [
-        { fileName: 'Nebula-16x-PvP.zip', isDir: false, sizeBytes: 8_910_000 },
-      ],
-    });
-    return all[`${instanceId}:${kind}`] ?? [];
-  },
-
-  async importContentPack(
-    instanceId: string,
-    kind: ContentPackKind,
-    sourcePath?: string | null,
-    mockFileName?: string
-  ): Promise<ContentPackItem | null> {
-    if (isTauriRuntime()) {
-      return invoke<ContentPackItem | null>('import_content_pack', {
-        instanceId,
-        kind,
-        sourcePath: sourcePath ?? null,
-      });
-    }
-    if (!mockFileName) return null;
-    const key = `${instanceId}:${kind}`;
-    const all = readStorage<Record<string, ContentPackItem[]>>(STORAGE_KEYS.contentPacks, {});
-    const list = all[key] ?? [];
-    const item: ContentPackItem = {
-      fileName: mockFileName,
-      isDir: false,
-      sizeBytes: 1_250_000,
-    };
-    all[key] = [...list.filter((i) => i.fileName !== item.fileName), item];
-    writeStorage(STORAGE_KEYS.contentPacks, all);
-    return item;
-  },
-
-  async deleteContentPack(
-    instanceId: string,
-    kind: ContentPackKind,
-    fileName: string
-  ): Promise<void> {
-    if (isTauriRuntime()) {
-      return invoke<void>('delete_content_pack', { instanceId, kind, fileName });
-    }
-    const key = `${instanceId}:${kind}`;
-    const all = readStorage<Record<string, ContentPackItem[]>>(STORAGE_KEYS.contentPacks, {});
-    all[key] = (all[key] ?? []).filter((i) => i.fileName !== fileName);
-    writeStorage(STORAGE_KEYS.contentPacks, all);
-  },
-
-  async openContentFolder(instanceId: string, kind: ContentPackKind): Promise<void> {
-    if (isTauriRuntime()) {
-      return invoke<void>('open_content_folder', { instanceId, kind });
-    }
-    emitMockConsole({
-      instanceId,
-      stream: 'launcher',
-      level: 'INFO',
-      line: `[Mock] Would open ${kind}/ folder for ${instanceId}.`,
-      timestamp: nowTime(),
-    });
-  },
-
-  // 3D Skin Wardrobe
-  async listSavedSkins(): Promise<SavedSkin[]> {
-    if (isTauriRuntime()) return invoke<SavedSkin[]>('list_saved_skins');
-    return readStorage<SavedSkin[]>(STORAGE_KEYS.skins, [
-      {
-        fileName: 'NaiiJea.png',
-        name: 'NaiiJea',
-        path: 'https://mc-heads.net/skin/NaiiJea',
-        sizeBytes: 2480,
-        modifiedSecs: Math.floor(Date.now() / 1000) - 120,
-      },
-      {
-        fileName: 'Steve.png',
-        name: 'Steve',
-        path: 'https://mc-heads.net/skin/Steve',
-        sizeBytes: 1920,
-        modifiedSecs: Math.floor(Date.now() / 1000) - 3600,
-      },
-      {
-        fileName: 'Alex.png',
-        name: 'Alex',
-        path: 'https://mc-heads.net/skin/Alex',
-        sizeBytes: 1840,
-        modifiedSecs: Math.floor(Date.now() / 1000) - 7200,
-      },
-    ]);
-  },
-
-  async importSkin(
-    sourcePath?: string | null,
-    mockData?: { name: string; dataUrl: string }
-  ): Promise<SavedSkin | null> {
-    if (isTauriRuntime()) {
-      return invoke<SavedSkin | null>('import_skin', { sourcePath: sourcePath ?? null });
-    }
-    if (!mockData) return null;
-    const list = await api.listSavedSkins();
-    const fileName = mockData.name.toLowerCase().endsWith('.png')
-      ? mockData.name
-      : `${mockData.name}.png`;
-    const added: SavedSkin = {
-      fileName,
-      name: fileName.replace(/\.png$/i, ''),
-      path: mockData.dataUrl,
-      sizeBytes: Math.round(mockData.dataUrl.length * 0.75),
-      modifiedSecs: Math.floor(Date.now() / 1000),
-    };
-    const next = [added, ...list.filter((s) => s.fileName !== added.fileName)];
-    writeStorage(STORAGE_KEYS.skins, next);
-    return added;
-  },
-
-  async deleteSkin(fileName: string): Promise<void> {
-    if (isTauriRuntime()) return invoke<void>('delete_skin', { fileName });
-    const list = (await api.listSavedSkins()).filter((s) => s.fileName !== fileName);
-    writeStorage(STORAGE_KEYS.skins, list);
-  },
-
-  async applySkin(skinPath: string, variant: 'classic' | 'slim'): Promise<ApplySkinResult> {
-    if (isTauriRuntime()) return invoke<ApplySkinResult>('apply_skin', { skinPath, variant });
-    await new Promise((r) => setTimeout(r, 320));
-    return { uploaded: false, message: 'LOCAL PREVIEW' };
-  },
-
-  // Screenshot Gallery
-  async listScreenshots(): Promise<ScreenshotItem[]> {
-    if (isTauriRuntime()) return invoke<ScreenshotItem[]>('list_screenshots');
-    const now = Math.floor(Date.now() / 1000);
-    const makeShot = (bg1: string, bg2: string, glow: string, label: string) =>
-      `data:image/svg+xml;charset=utf-8,${encodeURIComponent(
-        `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360">
-          <defs>
-            <linearGradient id="g" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stop-color="${bg1}"/>
-              <stop offset="100%" stop-color="${bg2}"/>
-            </linearGradient>
-            <radialGradient id="r" cx="52%" cy="42%" r="48%">
-              <stop offset="0%" stop-color="${glow}" stop-opacity="0.55"/>
-              <stop offset="100%" stop-color="${glow}" stop-opacity="0"/>
-            </radialGradient>
-          </defs>
-          <rect width="640" height="360" fill="url(#g)"/>
-          <rect width="640" height="360" fill="url(#r)"/>
-          <path d="M0 245h80v-28h64v18h72v-42h96v26h84v-34h76v48h88v-20h80v147H0z" fill="#090a0d" opacity="0.72"/>
-          <path d="M0 278h110v-18h90v12h120v-24h92v18h108v-14h120v108H0z" fill="#050608" opacity="0.92"/>
-          <g fill="${glow}" opacity="0.35">
-            <rect x="116" y="210" width="10" height="10"/><rect x="278" y="198" width="12" height="12"/>
-            <rect x="442" y="220" width="8" height="8"/><rect x="520" y="206" width="10" height="10"/>
-          </g>
-          <text x="20" y="34" fill="#e4e4e7" opacity="0.4" font-family="monospace" font-size="13" letter-spacing="2">${label}</text>
-        </svg>`
-      )}`;
-    return [
-      {
-        path: makeShot('#0b1628', '#05070c', '#38bdf8', 'GLACIER PEAK'),
-        fileName: '2026-12-19_22.14.08.png',
-        instanceId: 'inst-daily-fabric',
-        instanceName: 'Daily Driver',
-        timestampSecs: now - 3600,
-        sizeBytes: 1_840_000,
-      },
-      {
-        path: makeShot('#0a1f18', '#040806', '#10b981', 'EMERALD VALLEY'),
-        fileName: '2026-12-18_19.42.11.png',
-        instanceId: 'inst-perf-lab',
-        instanceName: 'Performance Lab',
-        timestampSecs: now - 86400,
-        sizeBytes: 2_210_000,
-      },
-      {
-        path: makeShot('#230c0e', '#080405', '#ef4444', 'BASALT BASTION'),
-        fileName: '2026-12-17_14.05.33.png',
-        instanceId: 'inst-bedwars-189',
-        instanceName: 'Bedwars Classic',
-        timestampSecs: now - 172800,
-        sizeBytes: 980_000,
-      },
-      {
-        path: makeShot('#1d1407', '#070503', '#f59e0b', 'AMBER CITADEL'),
-        fileName: '2026-12-15_23.51.02.png',
-        instanceId: 'inst-daily-fabric',
-        instanceName: 'Daily Driver',
-        timestampSecs: now - 345600,
-        sizeBytes: 1_640_000,
-      },
-    ];
-  },
-
-  async copyScreenshotToClipboard(path: string): Promise<void> {
-    if (isTauriRuntime()) return invoke<void>('copy_screenshot_to_clipboard', { path });
-    await navigator.clipboard?.writeText(path).catch(() => {});
-  },
-
-  async revealScreenshot(path: string): Promise<void> {
-    if (isTauriRuntime()) return invoke<void>('reveal_screenshot', { path });
-    emitMockConsole({
-      instanceId: 'launcher',
-      stream: 'launcher',
-      level: 'INFO',
-      line: `[Media] Would reveal ${path} in OS file manager.`,
-      timestamp: nowTime(),
-    });
-  },
-
   // Window Chrome Controls (no-op in browser preview)
   async minimizeWindow(): Promise<void> {
-    if (isTauriRuntime()) await getCurrentWindow().minimize();
+    if (isTauriRuntime()) {
+      await getCurrentWindow().minimize().catch(() => {});
+    }
   },
 
   async toggleMaximizeWindow(): Promise<void> {
-    if (isTauriRuntime()) await getCurrentWindow().toggleMaximize();
-  },
-
-  async closeWindow(): Promise<void> {
-    if (isTauriRuntime()) await getCurrentWindow().close();
-  },
-
-  getJavaOverride(): { mode: 'auto' | 'manual'; manualPath: string } {
-    try {
-      const raw = localStorage.getItem('loser_launcher_java_override_v1');
-      if (!raw) return { mode: 'auto', manualPath: '' };
-      return JSON.parse(raw) as { mode: 'auto' | 'manual'; manualPath: string };
-    } catch {
-      return { mode: 'auto', manualPath: '' };
+    if (isTauriRuntime()) {
+      await getCurrentWindow().toggleMaximize().catch(() => {});
     }
   },
 
-  setJavaOverride(pref: { mode: 'auto' | 'manual'; manualPath: string }): void {
-    try {
-      localStorage.setItem('loser_launcher_java_override_v1', JSON.stringify(pref));
-    } catch {
-      // Ignore quota errors
+  async closeWindow(): Promise<void> {
+    if (isTauriRuntime()) {
+      await getCurrentWindow().close().catch(() => {});
     }
   },
 };
@@ -1496,35 +1229,4 @@ export function formatPlaytime(secs?: number): string {
   if (s < 60) return '0m';
   if (s < 3600) return `${Math.floor(s / 60)}m`;
   return `${(s / 3600).toFixed(1)}h`;
-}
-
-export function applyThemeAttributes(colorTheme: ColorTheme, uiStyle: UiStyle): void {
-  if (typeof document !== 'undefined') {
-    document.documentElement.dataset.colorTheme = colorTheme;
-    document.documentElement.dataset.uiStyle = uiStyle;
-  }
-  try {
-    localStorage.setItem(
-      'loser_launcher_theme_boot_v1',
-      JSON.stringify({ colorTheme, uiStyle })
-    );
-  } catch {
-    // Ignore quota errors
-  }
-}
-
-export function resolveBackgroundSrc(path: string | null): string | null {
-  if (!path) return null;
-  if (
-    path.startsWith('data:') ||
-    path.startsWith('http://') ||
-    path.startsWith('https://') ||
-    path.startsWith('/')
-  ) {
-    return path;
-  }
-  if (isTauriRuntime()) {
-    return convertFileSrc(path);
-  }
-  return path;
 }

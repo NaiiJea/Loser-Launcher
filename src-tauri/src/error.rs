@@ -22,9 +22,6 @@ pub enum LauncherError {
         actual: String,
     },
 
-    #[error("Keyring storage error: {0}")]
-    Keyring(String),
-
     #[error("Authentication error: {0}")]
     Auth(String),
 

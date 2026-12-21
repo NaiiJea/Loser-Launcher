@@ -1,5 +1,7 @@
 use std::fmt;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use md5::{Digest, Md5};
 use portablemc::msa;
@@ -126,7 +128,9 @@ pub fn validate_offline_username(username: &str) -> LauncherResult<String> {
 fn format_msa_error(err: msa::AuthError) -> String {
     match err {
         msa::AuthError::Declined => "Microsoft sign-in request was declined.".into(),
-        msa::AuthError::TimedOut => "Device code expired before sign-in completed. Please try again.".into(),
+        msa::AuthError::TimedOut => {
+            "Device code expired before sign-in completed. Please try again.".into()
+        }
         msa::AuthError::OutdatedToken => "Microsoft session expired. Please sign in again.".into(),
         msa::AuthError::DoesNotOwnGame => {
             "This Microsoft account does not own Minecraft: Java Edition.".into()
@@ -177,25 +181,47 @@ where
     }
 }
 
+#[derive(Clone)]
 pub struct AccountManager {
     paths: AppPaths,
+    io_lock: Arc<Mutex<()>>,
+    login_generation: Arc<AtomicU64>,
 }
 
 impl AccountManager {
     pub fn new(paths: AppPaths) -> Self {
-        Self { paths }
+        Self {
+            paths,
+            io_lock: Arc::new(Mutex::new(())),
+            login_generation: Arc::new(AtomicU64::new(0)),
+        }
+    }
+
+    pub fn next_login_generation(&self) -> u64 {
+        self.login_generation.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    pub fn cancel_login_flow(&self) {
+        self.login_generation.fetch_add(1, Ordering::SeqCst);
+    }
+
+    pub fn is_login_generation_current(&self, gen: u64) -> bool {
+        self.login_generation.load(Ordering::SeqCst) == gen
     }
 
     pub fn msa_db(&self) -> msa::Database {
         msa::Database::new(self.paths.msa_db_file())
     }
 
-    fn read_state(&self) -> LauncherResult<AccountsStateFile> {
+    fn read_state_unlocked(&self) -> LauncherResult<AccountsStateFile> {
         let file = self.paths.accounts_file();
         if !file.exists() {
             return Ok(AccountsStateFile::default());
         }
         let raw = std::fs::read_to_string(file)?;
+        if raw.trim().is_empty() {
+            return Ok(AccountsStateFile::default());
+        }
         if let Ok(parsed) = serde_json::from_str::<AccountsStateFile>(&raw) {
             return Ok(parsed);
         }
@@ -219,37 +245,28 @@ impl AccountManager {
         Ok(AccountsStateFile::default())
     }
 
-    fn write_state(&self, state: &AccountsStateFile) -> LauncherResult<()> {
-        let tmp = self.paths.accounts_file().with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_string_pretty(state)?)?;
-        std::fs::rename(&tmp, self.paths.accounts_file())?;
+    fn write_state_unlocked(&self, state: &AccountsStateFile) -> LauncherResult<()> {
+        let target = self.paths.accounts_file();
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let mut tmp_name = target.file_name().unwrap_or_default().to_os_string();
+        tmp_name.push(format!(".{}.tmp", Uuid::new_v4()));
+        let tmp = target.with_file_name(tmp_name);
+        let data = serde_json::to_string_pretty(state)?;
+        if let Err(err) = std::fs::write(&tmp, data) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(err.into());
+        }
+        if let Err(err) = std::fs::rename(&tmp, &target) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(err.into());
+        }
         Ok(())
     }
 
-    fn store_msa_account(&self, msa_account: msa::Account) -> LauncherResult<Account> {
-        let uuid_str = msa_account.uuid().to_string();
-        let username = msa_account.username().to_string();
-        let db = self.msa_db();
-        db.store(msa_account)
-            .map_err(|e| LauncherError::Auth(format!("Failed to save Microsoft account: {e}")))?;
-        restrict_file_permissions(db.file());
-
-        let mut state = self.read_state()?;
-        state.active_id = Some(uuid_str.clone());
-        self.write_state(&state)?;
-
-        Ok(Account {
-            id: uuid_str.clone(),
-            username,
-            uuid: uuid_str,
-            account_type: AccountType::Microsoft,
-            is_active: true,
-        })
-    }
-
-    /// List all saved Microsoft and Offline accounts (without exposing any tokens).
-    pub fn list(&self) -> LauncherResult<Vec<Account>> {
-        let state = self.read_state()?;
+    fn list_unlocked(&self) -> LauncherResult<Vec<Account>> {
+        let state = self.read_state_unlocked()?;
         let mut accounts = Vec::new();
 
         // 1. Load Microsoft accounts from portablemc::msa::Database
@@ -291,6 +308,34 @@ impl AccountManager {
         Ok(accounts)
     }
 
+    fn store_msa_account(&self, msa_account: msa::Account) -> LauncherResult<Account> {
+        let _guard = self.io_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let uuid_str = msa_account.uuid().to_string();
+        let username = msa_account.username().to_string();
+        let db = self.msa_db();
+        db.store(msa_account)
+            .map_err(|e| LauncherError::Auth(format!("Failed to save Microsoft account: {e}")))?;
+        restrict_file_permissions(db.file());
+
+        let mut state = self.read_state_unlocked()?;
+        state.active_id = Some(uuid_str.clone());
+        self.write_state_unlocked(&state)?;
+
+        Ok(Account {
+            id: uuid_str.clone(),
+            username,
+            uuid: uuid_str,
+            account_type: AccountType::Microsoft,
+            is_active: true,
+        })
+    }
+
+    /// List all saved Microsoft and Offline accounts (without exposing any tokens).
+    pub fn list(&self) -> LauncherResult<Vec<Account>> {
+        let _guard = self.io_lock.lock().unwrap_or_else(|e| e.into_inner());
+        self.list_unlocked()
+    }
+
     pub fn active(&self) -> LauncherResult<Option<Account>> {
         let list = self.list()?;
         Ok(list
@@ -302,7 +347,8 @@ impl AccountManager {
 
     pub fn create_offline(&self, username: &str) -> LauncherResult<Account> {
         let clean = validate_offline_username(username)?;
-        let mut state = self.read_state()?;
+        let _guard = self.io_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let mut state = self.read_state_unlocked()?;
         let id = Uuid::new_v4().to_string();
         let uuid = offline_uuid(&clean);
         state.offline_accounts.push(OfflineAccountRecord {
@@ -311,7 +357,7 @@ impl AccountManager {
             uuid: uuid.clone(),
         });
         state.active_id = Some(id.clone());
-        self.write_state(&state)?;
+        self.write_state_unlocked(&state)?;
 
         Ok(Account {
             id,
@@ -323,20 +369,22 @@ impl AccountManager {
     }
 
     pub fn set_active(&self, account_id: &str) -> LauncherResult<Account> {
-        let list = self.list()?;
+        let _guard = self.io_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let list = self.list_unlocked()?;
         let Some(mut found) = list.into_iter().find(|a| a.id == account_id) else {
             return Err(LauncherError::NotFound(format!(
                 "Account '{account_id}' not found"
             )));
         };
-        let mut state = self.read_state()?;
+        let mut state = self.read_state_unlocked()?;
         state.active_id = Some(account_id.to_string());
-        self.write_state(&state)?;
+        self.write_state_unlocked(&state)?;
         found.is_active = true;
         Ok(found)
     }
 
     pub fn remove(&self, account_id: &str) -> LauncherResult<()> {
+        let _guard = self.io_lock.lock().unwrap_or_else(|e| e.into_inner());
         let mut removed = false;
 
         // Try removing from Microsoft Database if ID parses as UUID
@@ -348,7 +396,7 @@ impl AccountManager {
             }
         }
 
-        let mut state = self.read_state()?;
+        let mut state = self.read_state_unlocked()?;
         if !removed {
             if let Some(pos) = state.offline_accounts.iter().position(|a| a.id == account_id) {
                 state.offline_accounts.remove(pos);
@@ -365,13 +413,13 @@ impl AccountManager {
         if state.active_id.as_deref() == Some(account_id) {
             state.active_id = None;
         }
-        self.write_state(&state)?;
+        self.write_state_unlocked(&state)?;
 
         // Pick next available account as active
-        if let Some(first) = self.list()?.first() {
-            let mut next_state = self.read_state()?;
+        if let Some(first) = self.list_unlocked()?.first() {
+            let mut next_state = self.read_state_unlocked()?;
             next_state.active_id = Some(first.id.clone());
-            self.write_state(&next_state)?;
+            self.write_state_unlocked(&next_state)?;
         }
 
         Ok(())
@@ -399,15 +447,18 @@ impl AccountManager {
                 let uuid = Uuid::parse_str(&active.uuid).map_err(|_| {
                     LauncherError::Auth("Stored Microsoft account UUID is invalid.".into())
                 })?;
-                let db = self.msa_db();
-                let msa_account = db
-                    .load_from_uuid(uuid)
-                    .map_err(|e| LauncherError::Auth(format!("Failed to read account DB: {e}")))?
-                    .ok_or_else(|| {
-                        LauncherError::Auth(
-                            "Microsoft account credentials missing. Please sign in again.".into(),
-                        )
-                    })?;
+                let msa_account = {
+                    let _guard = self.io_lock.lock().unwrap_or_else(|e| e.into_inner());
+                    self.msa_db()
+                        .load_from_uuid(uuid)
+                        .map_err(|e| LauncherError::Auth(format!("Failed to read account DB: {e}")))?
+                        .ok_or_else(|| {
+                            LauncherError::Auth(
+                                "Microsoft account credentials missing. Please sign in again."
+                                    .into(),
+                            )
+                        })?
+                };
 
                 let refreshed = run_msa_thread(move || {
                     let mut acc = msa_account;
@@ -464,12 +515,17 @@ pub async fn start_ms_login(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> LauncherResult<DeviceCodeResponse> {
+    let generation = state.accounts.next_login_generation();
     let client_id = effective_ms_client_id();
     let flow = run_msa_thread(move || {
         let auth = msa::Auth::new(&client_id);
         auth.request_device_code()
     })
     .await?;
+
+    if !state.accounts.is_login_generation_current(generation) {
+        return Err(LauncherError::Auth("Microsoft sign-in was cancelled.".into()));
+    }
 
     let response = DeviceCodeResponse {
         user_code: flow.user_code().to_string(),
@@ -478,10 +534,13 @@ pub async fn start_ms_login(
         message: flow.message().to_string(),
     };
 
-    let paths = state.paths.clone();
+    let mgr = state.accounts.clone();
     std::thread::spawn(move || {
-        let mgr = AccountManager::new(paths);
-        match flow.wait() {
+        let result = flow.wait();
+        if !mgr.is_login_generation_current(generation) {
+            return;
+        }
+        match result {
             Ok(msa_account) => match mgr.store_msa_account(msa_account) {
                 Ok(account) => {
                     let _ = app.emit("auth:ms-complete", account);
@@ -507,6 +566,11 @@ pub async fn start_ms_login(
     });
 
     Ok(response)
+}
+
+#[tauri::command]
+pub fn cancel_ms_login(state: State<'_, AppState>) {
+    state.accounts.cancel_login_flow();
 }
 
 #[tauri::command]
@@ -582,6 +646,20 @@ mod tests {
         let dbg = format!("{session:?}");
         assert!(!dbg.contains("SUPER_SECRET_TOKEN"));
         assert!(dbg.contains("[REDACTED]"));
+    }
+
+    #[test]
+    fn login_generation_cancels_stale_flows() {
+        let tmp = tempdir().unwrap();
+        let paths = AppPaths::with_base(tmp.path().to_path_buf()).unwrap();
+        let mgr = AccountManager::new(paths);
+
+        let g1 = mgr.next_login_generation();
+        assert!(mgr.is_login_generation_current(g1));
+        mgr.cancel_login_flow();
+        assert!(!mgr.is_login_generation_current(g1));
+        let g2 = mgr.next_login_generation();
+        assert!(mgr.is_login_generation_current(g2));
     }
 
     #[test]

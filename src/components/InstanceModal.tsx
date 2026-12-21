@@ -4,9 +4,9 @@ import { api } from '../lib/tauri';
 import { QUICK_VERSION_THUMBNAILS, getVersionThumbnail } from '../lib/versionThumbnails';
 import type {
   CreateInstanceRequest,
-  FabricLoaderVersion,
   Instance,
   LauncherSettings,
+  LoaderVersionInfo,
   MinecraftVersionInfo,
   ModLoaderKind,
   UpdateInstanceRequest,
@@ -23,12 +23,10 @@ interface InstanceModalProps {
   ) => Promise<void>;
 }
 
-const LOADERS: Array<{ id: ModLoaderKind; label: string; enabled: boolean }> = [
-  { id: 'Vanilla', label: 'VANILLA', enabled: true },
-  { id: 'Fabric', label: 'FABRIC', enabled: true },
-  { id: 'Ornithe', label: 'ORNITHE', enabled: true },
-  { id: 'NeoForge', label: 'NEOFORGE', enabled: false },
-  { id: 'Forge', label: 'FORGE', enabled: false },
+const LOADERS: Array<{ id: ModLoaderKind; label: string }> = [
+  { id: 'Vanilla', label: 'VANILLA' },
+  { id: 'Fabric', label: 'FABRIC' },
+  { id: 'Ornithe', label: 'ORNITHE' },
 ];
 
 const JVM_PRESETS = [
@@ -51,6 +49,14 @@ function formatGb(mb: number): string {
   return Number.isInteger(gb) ? `${gb} GB` : `${gb.toFixed(1)} GB`;
 }
 
+function parsePositiveInt(value: string): number | null {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const parsed = Number.parseInt(trimmed, 10);
+  if (!Number.isFinite(parsed) || parsed <= 0) return null;
+  return parsed;
+}
+
 export function InstanceModal({
   open,
   editing,
@@ -60,7 +66,7 @@ export function InstanceModal({
 }: InstanceModalProps) {
   const [name, setName] = useState('');
   const [mcVersion, setMcVersion] = useState('1.21.4');
-  const [loader, setLoader] = useState<ModLoaderKind>('Vanilla');
+  const [loader, setLoader] = useState<ModLoaderKind>('Fabric');
   const [loaderVersion, setLoaderVersion] = useState<string>('');
   const [ramMinMb, setRamMinMb] = useState(2048);
   const [ramMaxMb, setRamMaxMb] = useState(4096);
@@ -73,13 +79,13 @@ export function InstanceModal({
   const [versionFilter, setVersionFilter] = useState<'release' | 'snapshot' | 'legacy'>('release');
   const [versionQuery, setVersionQuery] = useState('');
 
-  const [fabricVersions, setFabricVersions] = useState<FabricLoaderVersion[]>([]);
-  const [loadingFabric, setLoadingFabric] = useState(false);
+  const [loaderVersions, setLoaderVersions] = useState<LoaderVersionInfo[]>([]);
+  const [loadingLoaderVersions, setLoadingLoaderVersions] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) return undefined;
     setError(null);
     if (editing) {
       setName(editing.name);
@@ -104,26 +110,58 @@ export function InstanceModal({
     }
     setVersionQuery('');
     setLoadingVersions(true);
+    let cancelled = false;
     api
       .getMinecraftVersions()
-      .then((list) => setVersions(list))
-      .finally(() => setLoadingVersions(false));
+      .then((list) => {
+        if (!cancelled) setVersions(list);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setVersions([]);
+          setError(err instanceof Error ? err.message : 'FAILED TO LOAD VERSIONS');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingVersions(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [open, editing, defaults]);
 
   useEffect(() => {
-    if (!open || loader !== 'Fabric' || !mcVersion) return;
-    setLoadingFabric(true);
+    if (!open || loader === 'Vanilla' || !mcVersion) {
+      setLoaderVersions([]);
+      setLoadingLoaderVersions(false);
+      return undefined;
+    }
+    let cancelled = false;
+    setLoadingLoaderVersions(true);
     api
-      .getFabricVersions(mcVersion)
+      .getLoaderVersions(loader, mcVersion)
       .then((list) => {
-        setFabricVersions(list);
-        if (list.length > 0 && !list.some((v) => v.version === loaderVersion)) {
+        if (cancelled) return;
+        setLoaderVersions(list);
+        setLoaderVersion((prev) => {
+          if (list.length === 0) return '';
+          if (prev && list.some((v) => v.version === prev)) return prev;
           const stable = list.find((v) => v.stable) ?? list[0];
-          setLoaderVersion(stable.version);
+          return stable.version;
+        });
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setLoaderVersions([]);
+          setLoaderVersion('');
         }
       })
-      .finally(() => setLoadingFabric(false));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+      .finally(() => {
+        if (!cancelled) setLoadingLoaderVersions(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [open, loader, mcVersion]);
 
   const filteredVersions = useMemo(() => {
@@ -147,10 +185,23 @@ export function InstanceModal({
 
   if (!open) return null;
 
+  const handleSelectLoader = (next: ModLoaderKind) => {
+    setLoader(next);
+    if (next === 'Vanilla') {
+      setLoaderVersion('');
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) {
       setError('NAME REQUIRED');
+      return;
+    }
+    const parsedW = parsePositiveInt(width);
+    const parsedH = parsePositiveInt(height);
+    if ((width.trim() && parsedW === null) || (height.trim() && parsedH === null)) {
+      setError('DIMENSIONS MUST BE POSITIVE NUMBERS');
       return;
     }
     setSaving(true);
@@ -164,8 +215,8 @@ export function InstanceModal({
         ramMinMb,
         ramMaxMb,
         jvmArgs: jvmArgs.trim(),
-        width: width ? parseInt(width, 10) || null : null,
-        height: height ? parseInt(height, 10) || null : null,
+        width: parsedW,
+        height: parsedH,
       };
       if (editing) await onSave({ id: editing.id, ...common }, true);
       else await onSave(common, false);
@@ -223,19 +274,16 @@ export function InstanceModal({
             <span className="block font-mono-code text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-400 mb-1.5">
               LOADER
             </span>
-            <div className="grid grid-cols-5 gap-1.5">
+            <div className="grid grid-cols-3 gap-1.5">
               {LOADERS.map((item) => (
                 <button
                   key={item.id}
                   type="button"
-                  disabled={!item.enabled}
-                  onClick={() => setLoader(item.id)}
-                  className={`h-8 rounded-lg border font-mono-code text-[10px] font-semibold tracking-wider transition-colors ${
-                    !item.enabled
-                      ? 'border-white/[0.04] text-zinc-600 cursor-not-allowed'
-                      : loader === item.id
-                        ? 'border-[var(--ll-accent)]/65 accent-tint-soft cursor-pointer'
-                        : 'border-white/[0.08] text-zinc-400 hover:text-zinc-100 cursor-pointer'
+                  onClick={() => handleSelectLoader(item.id)}
+                  className={`h-8 rounded-lg border font-mono-code text-[10px] font-semibold tracking-wider transition-colors cursor-pointer ${
+                    loader === item.id
+                      ? 'border-[var(--ll-accent)]/65 accent-tint-soft'
+                      : 'border-white/[0.08] text-zinc-400 hover:text-zinc-100'
                   }`}
                 >
                   {item.label}
@@ -274,7 +322,6 @@ export function InstanceModal({
               </div>
             </div>
 
-            {/* Lunar / OneClient Quick-Version Thumbnail Strip */}
             <div className="grid grid-cols-5 gap-1.5">
               {QUICK_VERSION_THUMBNAILS.map((item) => {
                 const active = mcVersion === item.id;
@@ -350,21 +397,24 @@ export function InstanceModal({
             </div>
           </div>
 
-          {loader === 'Fabric' && (
+          {loader !== 'Vanilla' && (
             <div>
               <label className="block font-mono-code text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-400 mb-1.5">
-                FABRIC BUILD
+                {loader.toUpperCase()} BUILD
               </label>
               <select
                 value={loaderVersion}
                 onChange={(e) => setLoaderVersion(e.target.value)}
-                disabled={loadingFabric}
+                disabled={loadingLoaderVersions}
                 className="glass-input h-8 w-full rounded-lg px-3 font-mono-code text-[11.5px]"
               >
-                {fabricVersions.length === 0 && <option value="">LOADING</option>}
-                {fabricVersions.map((fv) => (
-                  <option key={fv.version} value={fv.version}>
-                    {fv.version}
+                {loadingLoaderVersions && <option value="">LOADING</option>}
+                {!loadingLoaderVersions && loaderVersions.length === 0 && (
+                  <option value="">AUTO</option>
+                )}
+                {loaderVersions.map((lv) => (
+                  <option key={lv.version} value={lv.version}>
+                    {lv.version}
                   </option>
                 ))}
               </select>
@@ -415,6 +465,7 @@ export function InstanceModal({
           <div className="grid grid-cols-2 gap-3">
             <input
               type="number"
+              min={1}
               value={width}
               onChange={(e) => setWidth(e.target.value)}
               placeholder="WIDTH"
@@ -422,6 +473,7 @@ export function InstanceModal({
             />
             <input
               type="number"
+              min={1}
               value={height}
               onChange={(e) => setHeight(e.target.value)}
               placeholder="HEIGHT"

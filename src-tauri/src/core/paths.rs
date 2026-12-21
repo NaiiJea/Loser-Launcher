@@ -35,7 +35,6 @@ impl AppPaths {
             self.assets_indexes_dir(),
             self.assets_objects_dir(),
             self.runtimes_dir(),
-            self.skins_dir(),
         ] {
             std::fs::create_dir_all(dir)?;
         }
@@ -60,10 +59,6 @@ impl AppPaths {
 
     pub fn msa_db_file(&self) -> PathBuf {
         self.base_dir.join("msa_accounts.json")
-    }
-
-    pub fn skins_dir(&self) -> PathBuf {
-        self.base_dir.join("skins")
     }
 
     pub fn instances_root(&self) -> PathBuf {

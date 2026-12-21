@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react';
-import { getVersion } from '@tauri-apps/api/app';
 import {
   Minus,
   Square,
@@ -13,7 +12,6 @@ import {
 } from 'lucide-react';
 import { api } from '../lib/tauri';
 import { AccountBadge, PlayerAvatar } from './Sidebar';
-import type { UpdateInfo } from '../lib/updater';
 import type {
   Account,
   DownloadProgressEvent,
@@ -22,8 +20,6 @@ import type {
 } from '../types/launcher';
 
 interface TitleBarProps {
-  update: UpdateInfo | null; updating: boolean; progress: number; installed: boolean;
-  onInstall: () => void; onRestart: () => void;
   instancesCount: number;
   accounts: Account[];
   activeAccount: Account | null;
@@ -35,7 +31,6 @@ interface TitleBarProps {
 }
 
 export function TitleBar({
-  update, updating, progress, installed, onInstall, onRestart,
   instancesCount,
   accounts,
   activeAccount,
@@ -50,7 +45,16 @@ export function TitleBar({
   const menuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    getVersion().then(setAppVersion).catch(() => {});
+    let cancelled = false;
+    api
+      .getAppVersion()
+      .then((ver) => {
+        if (!cancelled) setAppVersion(ver);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
@@ -95,8 +99,8 @@ export function TitleBar({
         )}
       </div>
 
-      {/* Center: Misty-style live activity capsule (only during download/run) */}
-      {updating ? <span className="glass-pill px-3 py-1 font-mono-code text-[10px]">Updating v{update?.version} • {progress}%</span> : installed ? <button type="button" onClick={onRestart} className="accent-btn rounded-full px-3 py-1 font-mono-code text-[10px]">RESTART</button> : update ? <div className="relative"><button type="button" onClick={() => setMenuOpen(!menuOpen)} className="accent-btn rounded-full px-3 py-1 font-mono-code text-[10px]">UPDATE v{update.version}</button>{menuOpen && <div className="glass-popover absolute left-1/2 top-full z-50 mt-2 w-64 -translate-x-1/2 rounded-xl p-3"><p>v{update.version}</p>{update.body && <p className="mt-2 text-xs text-zinc-400">{update.body}</p>}<button onClick={onInstall} className="accent-btn mt-3 w-full rounded py-1 font-mono-code text-xs">INSTALL</button></div>}</div> : (isDownloading || isRunning) && (
+      {/* Center: Live activity capsule (only during download/run) */}
+      {(isDownloading || isRunning) && (
         <button
           id="topbar-activity-pill"
           type="button"
@@ -232,7 +236,9 @@ export function TitleBar({
         <div className="flex items-center">
           <button
             type="button"
-            onClick={() => api.minimizeWindow()}
+            onClick={() => {
+              api.minimizeWindow().catch(() => {});
+            }}
             className="flex h-7 w-8 items-center justify-center rounded-md text-zinc-400 hover:bg-white/[0.08] hover:text-zinc-100 transition-colors cursor-pointer"
             aria-label="Minimize"
           >
@@ -240,7 +246,9 @@ export function TitleBar({
           </button>
           <button
             type="button"
-            onClick={() => api.toggleMaximizeWindow()}
+            onClick={() => {
+              api.toggleMaximizeWindow().catch(() => {});
+            }}
             className="flex h-7 w-8 items-center justify-center rounded-md text-zinc-400 hover:bg-white/[0.08] hover:text-zinc-100 transition-colors cursor-pointer"
             aria-label="Maximize"
           >
@@ -248,7 +256,9 @@ export function TitleBar({
           </button>
           <button
             type="button"
-            onClick={() => api.closeWindow()}
+            onClick={() => {
+              api.closeWindow().catch(() => {});
+            }}
             className="flex h-7 w-8 items-center justify-center rounded-md text-zinc-400 hover:bg-[#EF4444]/85 hover:text-white transition-colors cursor-pointer"
             aria-label="Close"
           >
@@ -259,4 +269,3 @@ export function TitleBar({
     </header>
   );
 }
-

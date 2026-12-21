@@ -10,14 +10,20 @@ use tauri::{AppHandle, Emitter, State};
 use crate::commands::AppState;
 use crate::core::downloader::download_file_verified;
 use crate::core::events::{ConsoleLogEvent, ConsoleSink, LogLevel};
-use crate::core::instances::{validate_safe_filename, CreateInstanceRequest, InstalledMod, Instance};
+use crate::core::instances::{
+    validate_safe_filename, CreateInstanceRequest, InstalledMod, Instance,
+};
 use crate::core::loaders::{get_loader, ModLoaderKind};
 use crate::core::settings::load_settings;
 use crate::error::{LauncherError, LauncherResult};
 
 const SIGNATURE_PACKS_JSON: &str = include_str!("../../resources/signature_packs.json");
 const MODRINTH_API_BASE: &str = "https://api.modrinth.com/v2";
-const USER_AGENT: &str = "LoserLauncher/0.1.0 (https://github.com/NaiiJea/Loser-Launcher)";
+const USER_AGENT: &str = concat!(
+    "LoserLauncher/",
+    env!("CARGO_PKG_VERSION"),
+    " (https://github.com/NaiiJea/Loser-Launcher)"
+);
 
 #[derive(Debug, Clone, Deserialize)]
 struct RawSignatureMod {
@@ -113,8 +119,6 @@ pub fn parse_loader_kind(loader: &str) -> LauncherResult<ModLoaderKind> {
         "vanilla" => Ok(ModLoaderKind::Vanilla),
         "fabric" => Ok(ModLoaderKind::Fabric),
         "ornithe" => Ok(ModLoaderKind::Ornithe),
-        "forge" => Ok(ModLoaderKind::Forge),
-        "neoforge" => Ok(ModLoaderKind::NeoForge),
         other => Err(LauncherError::Unsupported(format!(
             "Unsupported signature pack loader '{other}'"
         ))),
@@ -156,7 +160,10 @@ async fn resolve_modrinth_version(
     // If a dependency pinned an exact version_id, try fetching it first.
     if let Some(vid) = entry.version_id.as_deref() {
         let res = client
-            .get(format!("{MODRINTH_API_BASE}/version/{}", urlencoding::encode(vid)))
+            .get(format!(
+                "{MODRINTH_API_BASE}/version/{}",
+                urlencoding::encode(vid)
+            ))
             .header("User-Agent", USER_AGENT)
             .send()
             .await?;
@@ -186,13 +193,63 @@ async fn resolve_modrinth_version(
     Ok(versions.into_iter().next())
 }
 
-fn emit_progress(app: &AppHandle, pack_id: &str, step: String, current: usize, total: usize, done: bool) {
+async fn download_selected_mod(
+    client: &reqwest::Client,
+    selected: &Value,
+    mods_dir: &Path,
+    label: &str,
+) -> LauncherResult<InstalledMod> {
+    let files = selected
+        .get("files")
+        .and_then(|f| f.as_array())
+        .ok_or_else(|| LauncherError::Process(format!("Missing files for '{label}'")))?;
+    let primary = files
+        .iter()
+        .find(|f| f.get("primary").and_then(|p| p.as_bool()).unwrap_or(false))
+        .or_else(|| files.first())
+        .ok_or_else(|| LauncherError::NotFound(format!("No downloadable file for '{label}'")))?;
+
+    let dl_url = primary
+        .get("url")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| LauncherError::Process("Modrinth file missing URL".into()))?;
+    let file_name = primary
+        .get("filename")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| LauncherError::Process("Modrinth file missing filename".into()))?;
+    validate_safe_filename(file_name)?;
+    let sha1 = primary
+        .get("hashes")
+        .and_then(|h| h.get("sha1"))
+        .and_then(|v| v.as_str());
+
+    let dest = mods_dir.join(file_name);
+    let size_bytes = download_file_verified(client, dl_url, &dest, sha1).await?;
+
+    Ok(InstalledMod {
+        display_name: file_name.trim_end_matches(".jar").to_string(),
+        file_name: file_name.to_string(),
+        enabled: true,
+        size_bytes,
+    })
+}
+
+fn emit_progress(
+    app: &AppHandle,
+    pack_id: &str,
+    step: String,
+    current: usize,
+    total: usize,
+    done: bool,
+) {
     let pct = if done {
         100
     } else if total == 0 {
         0
     } else {
-        ((current as f64 / total as f64) * 100.0).round().clamp(0.0, 99.0) as u8
+        ((current as f64 / total as f64) * 100.0)
+            .round()
+            .clamp(0.0, 99.0) as u8
     };
     let _ = app.emit(
         "signature:progress",
@@ -205,6 +262,30 @@ fn emit_progress(app: &AppHandle, pack_id: &str, step: String, current: usize, t
             done,
         },
     );
+}
+
+async fn skip_optional_mod(
+    state: &AppState,
+    c_sink: &ConsoleSink,
+    instance_id: &str,
+    label: &str,
+    reason: &str,
+    skipped_optional: &mut Vec<String>,
+) {
+    skipped_optional.push(label.to_string());
+    state
+        .process
+        .push_log(
+            ConsoleLogEvent {
+                instance_id: instance_id.to_string(),
+                stream: "launcher".into(),
+                level: LogLevel::WARN,
+                line: format!("[Signature Packs] Skipped optional mod '{label}': {reason}"),
+                timestamp: Local::now().format("%H:%M:%S").to_string(),
+            },
+            c_sink,
+        )
+        .await;
 }
 
 #[tauri::command]
@@ -237,19 +318,17 @@ pub async fn install_signature_pack(
         false,
     );
 
-    let loader_version = match get_loader(loader_kind) {
-        Ok(loader_impl) => loader_impl
-            .list_loader_versions(&state.http, &pack.mc_version)
-            .await
-            .ok()
-            .and_then(|list| {
-                list.iter()
-                    .find(|v| v.stable)
-                    .or_else(|| list.first())
-                    .map(|v| v.version.clone())
-            }),
-        Err(_) => None,
-    };
+    let loader_impl = get_loader(loader_kind);
+    let loader_version = loader_impl
+        .list_loader_versions(&state.http, &pack.mc_version)
+        .await
+        .ok()
+        .and_then(|list| {
+            list.iter()
+                .find(|v| v.stable)
+                .or_else(|| list.first())
+                .map(|v| v.version.clone())
+        });
 
     // Reuse existing instance if this signature pack was already created, else create isolated dir
     let existing = state
@@ -280,7 +359,13 @@ pub async fn install_signature_pack(
     };
 
     let mods_dir = Path::new(&instance.game_dir).join("mods");
-    std::fs::create_dir_all(&mods_dir)?;
+    if let Err(err) = tokio::fs::create_dir_all(&mods_dir).await {
+        if created_new {
+            let _ = state.instances.delete(&instance.id);
+        }
+        emit_progress(&app, &pack.id, "Failed".into(), 0, 1, true);
+        return Err(err.into());
+    }
 
     let mut queue: VecDeque<ModQueueEntry> = VecDeque::new();
     let mut queued_keys: HashSet<String> = HashSet::new();
@@ -335,25 +420,25 @@ pub async fn install_signature_pack(
                     if created_new {
                         let _ = state.instances.delete(&instance.id);
                     }
+                    emit_progress(
+                        &app,
+                        &pack.id,
+                        "Failed".into(),
+                        processed,
+                        total_planned.max(1),
+                        true,
+                    );
                     return Err(err);
                 }
-                skipped_optional.push(entry.label.clone());
-                state
-                    .process
-                    .push_log(
-                        ConsoleLogEvent {
-                            instance_id: instance.id.clone(),
-                            stream: "launcher".into(),
-                            level: LogLevel::WARN,
-                            line: format!(
-                                "[Signature Packs] Skipped optional mod '{}': {err}",
-                                entry.label
-                            ),
-                            timestamp: Local::now().format("%H:%M:%S").to_string(),
-                        },
-                        &c_sink,
-                    )
-                    .await;
+                skip_optional_mod(
+                    &state,
+                    &c_sink,
+                    &instance.id,
+                    &entry.label,
+                    &err.to_string(),
+                    &mut skipped_optional,
+                )
+                .await;
                 continue;
             }
         };
@@ -363,28 +448,28 @@ pub async fn install_signature_pack(
                 if created_new {
                     let _ = state.instances.delete(&instance.id);
                 }
+                emit_progress(
+                    &app,
+                    &pack.id,
+                    "Failed".into(),
+                    processed,
+                    total_planned.max(1),
+                    true,
+                );
                 return Err(LauncherError::NotFound(format!(
                     "Required mod '{}' has no compatible release for {} ({})",
                     entry.label, pack.mc_version, pack.loader
                 )));
             }
-            skipped_optional.push(entry.label.clone());
-            state
-                .process
-                .push_log(
-                    ConsoleLogEvent {
-                        instance_id: instance.id.clone(),
-                        stream: "launcher".into(),
-                        level: LogLevel::WARN,
-                        line: format!(
-                            "[Signature Packs] Skipped optional mod '{}': no {} build for {}",
-                            entry.label, pack.loader, pack.mc_version
-                        ),
-                        timestamp: Local::now().format("%H:%M:%S").to_string(),
-                    },
-                    &c_sink,
-                )
-                .await;
+            skip_optional_mod(
+                &state,
+                &c_sink,
+                &instance.id,
+                &entry.label,
+                &format!("no {} build for {}", pack.loader, pack.mc_version),
+                &mut skipped_optional,
+            )
+            .await;
             continue;
         };
 
@@ -395,44 +480,42 @@ pub async fn install_signature_pack(
             }
         }
 
-        // Download primary JAR (SHA-1 verified)
-        let files = selected
-            .get("files")
-            .and_then(|f| f.as_array())
-            .ok_or_else(|| LauncherError::Process(format!("Missing files for '{}'", entry.label)))?;
-        let primary = files
-            .iter()
-            .find(|f| f.get("primary").and_then(|p| p.as_bool()).unwrap_or(false))
-            .or_else(|| files.first())
-            .ok_or_else(|| {
-                LauncherError::NotFound(format!("No downloadable file for '{}'", entry.label))
-            })?;
+        // Download primary JAR (SHA-1 verified). Failures on optional mods skip gracefully.
+        let installed =
+            match download_selected_mod(&state.http, &selected, &mods_dir, &entry.label).await {
+                Ok(m) => m,
+                Err(err) => {
+                    if entry.required {
+                        if created_new {
+                            let _ = state.instances.delete(&instance.id);
+                        }
+                        emit_progress(
+                            &app,
+                            &pack.id,
+                            "Failed".into(),
+                            processed,
+                            total_planned.max(1),
+                            true,
+                        );
+                        return Err(err);
+                    }
+                    skip_optional_mod(
+                        &state,
+                        &c_sink,
+                        &instance.id,
+                        &entry.label,
+                        &err.to_string(),
+                        &mut skipped_optional,
+                    )
+                    .await;
+                    continue;
+                }
+            };
 
-        let dl_url = primary
-            .get("url")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| LauncherError::Process("Modrinth file missing URL".into()))?;
-        let file_name = primary
-            .get("filename")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| LauncherError::Process("Modrinth file missing filename".into()))?;
-        validate_safe_filename(file_name)?;
-        let sha1 = primary
-            .get("hashes")
-            .and_then(|h| h.get("sha1"))
-            .and_then(|v| v.as_str());
+        installed_mods.push(installed);
 
-        let dest = mods_dir.join(file_name);
-        let size_bytes = download_file_verified(&state.http, dl_url, &dest, sha1).await?;
-
-        installed_mods.push(InstalledMod {
-            display_name: file_name.trim_end_matches(".jar").to_string(),
-            file_name: file_name.to_string(),
-            enabled: true,
-            size_bytes,
-        });
-
-        // Auto-resolve required dependencies recursively
+        // Auto-resolve required dependencies recursively; transitive deps inherit entry.required
+        // so an unavailable dependency of an optional mod never aborts the pack.
         for (dep_pid, dep_vid) in extract_required_dependencies(&selected) {
             if let Some(ref pid) = dep_pid {
                 if seen_project_ids.contains(pid) {
@@ -449,7 +532,7 @@ pub async fn install_signature_pack(
                     id_or_slug: lookup.clone(),
                     version_id: dep_vid,
                     label: format!("dep:{lookup}"),
-                    required: true,
+                    required: entry.required,
                 });
             }
         }
@@ -494,6 +577,7 @@ mod tests {
         assert_eq!(parse_loader_kind("ornithe").unwrap(), ModLoaderKind::Ornithe);
         assert_eq!(parse_loader_kind("Fabric").unwrap(), ModLoaderKind::Fabric);
         assert_eq!(parse_loader_kind("VANILLA").unwrap(), ModLoaderKind::Vanilla);
+        assert!(parse_loader_kind("forge").is_err());
         assert!(parse_loader_kind("unknown").is_err());
     }
 

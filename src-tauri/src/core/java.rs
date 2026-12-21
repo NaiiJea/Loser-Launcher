@@ -11,6 +11,8 @@ use crate::core::events::{DownloadProgressEvent, ProgressSink};
 use crate::core::paths::AppPaths;
 use crate::error::{LauncherError, LauncherResult};
 
+const USER_AGENT: &str = concat!("LoserLauncher/", env!("CARGO_PKG_VERSION"));
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JavaInstallation {
@@ -46,7 +48,15 @@ fn inspect_java_binary(bin: &Path, is_managed: bool) -> Option<JavaInstallation>
     if !bin.exists() || !bin.is_file() {
         return None;
     }
-    let output = Command::new(bin).arg("-version").output().ok()?;
+    let mut cmd = Command::new(bin);
+    cmd.arg("-version");
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let output = cmd.output().ok()?;
     let combined = format!(
         "{}\n{}",
         String::from_utf8_lossy(&output.stderr),
@@ -93,7 +103,11 @@ fn find_java_bin_under(dir: &Path, max_depth: usize) -> Option<PathBuf> {
     if direct.is_file() {
         return Some(direct);
     }
-    let mac_home = dir.join("Contents").join("Home").join("bin").join(java_exe_name());
+    let mac_home = dir
+        .join("Contents")
+        .join("Home")
+        .join("bin")
+        .join(java_exe_name());
     if mac_home.is_file() {
         return Some(mac_home);
     }
@@ -128,6 +142,10 @@ pub fn detect_java_installations(paths: &AppPaths) -> Vec<JavaInstallation> {
     // 1. Managed Adoptium runtimes
     if let Ok(entries) = std::fs::read_dir(paths.runtimes_dir()) {
         for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.ends_with(".staging") || name.ends_with(".backup") {
+                continue;
+            }
             if let Some(bin) = find_java_bin_under(&entry.path(), 4) {
                 add_candidate(bin, true);
             }
@@ -136,7 +154,10 @@ pub fn detect_java_installations(paths: &AppPaths) -> Vec<JavaInstallation> {
 
     // 2. JAVA_HOME
     if let Ok(java_home) = std::env::var("JAVA_HOME") {
-        add_candidate(PathBuf::from(java_home).join("bin").join(java_exe_name()), false);
+        add_candidate(
+            PathBuf::from(java_home).join("bin").join(java_exe_name()),
+            false,
+        );
     }
 
     // 3. PATH
@@ -200,96 +221,45 @@ fn adoptium_os_and_arch() -> (&'static str, &'static str) {
     (os, arch)
 }
 
-pub async fn download_adoptium_jre(
+async fn fetch_adoptium_package(
     client: &reqwest::Client,
-    paths: &AppPaths,
     major_version: u32,
-    progress: &ProgressSink,
-) -> LauncherResult<JavaInstallation> {
-    let (os, arch) = adoptium_os_and_arch();
-    let api_url = format!(
-        "https://api.adoptium.net/v3/assets/latest/{major_version}/hotspot?architecture={arch}&image_type=jre&os={os}&vendor=eclipse"
-    );
-
-    progress(DownloadProgressEvent {
-        instance_id: "launcher".into(),
-        stage: format!("Resolving Adoptium Temurin JRE {major_version}"),
-        current: 0,
-        total: 1,
-        current_file: format!("temurin-{major_version}"),
-        bytes_downloaded: 0,
-        done: false,
-    });
-
-    let assets: Vec<Value> = client
-        .get(&api_url)
-        .header("User-Agent", "LoserLauncher/0.1.0")
-        .send()
-        .await?
-        .error_for_status()?
-        .json()
-        .await?;
-
-    let package = assets
-        .first()
-        .and_then(|a| a.get("binary"))
-        .and_then(|b| b.get("package"))
-        .ok_or_else(|| {
-            LauncherError::Java(format!(
-                "No Adoptium Temurin JRE {major_version} binary found for {os}/{arch}"
-            ))
-        })?;
-
-    let dl_url = package
-        .get("link")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| LauncherError::Java("Adoptium response missing download link".into()))?;
-    let expected_sha256 = package.get("checksum").and_then(|v| v.as_str());
-    let file_name = package
-        .get("name")
-        .and_then(|v| v.as_str())
-        .unwrap_or("temurin-jre.tar.gz");
-
-    progress(DownloadProgressEvent {
-        instance_id: "launcher".into(),
-        stage: format!("Downloading Temurin JRE {major_version}"),
-        current: 0,
-        total: 1,
-        current_file: file_name.to_string(),
-        bytes_downloaded: 0,
-        done: false,
-    });
-
-    let bytes = client
-        .get(dl_url)
-        .header("User-Agent", "LoserLauncher/0.1.0")
-        .send()
-        .await?
-        .error_for_status()?
-        .bytes()
-        .await?;
-
-    if let Some(expected) = expected_sha256 {
-        let mut hasher = Sha256::new();
-        hasher.update(&bytes);
-        let actual = hex::encode(hasher.finalize());
-        if !actual.eq_ignore_ascii_case(expected.trim()) {
-            return Err(LauncherError::ChecksumMismatch {
-                file: file_name.to_string(),
-                expected: expected.to_string(),
-                actual,
-            });
+    os: &str,
+    arch: &str,
+) -> LauncherResult<Value> {
+    for image_type in ["jre", "jdk"] {
+        let api_url = format!(
+            "https://api.adoptium.net/v3/assets/latest/{major_version}/hotspot?architecture={arch}&image_type={image_type}&os={os}&vendor=eclipse"
+        );
+        let res = client
+            .get(&api_url)
+            .header("User-Agent", USER_AGENT)
+            .send()
+            .await?;
+        if res.status() == reqwest::StatusCode::NOT_FOUND {
+            continue;
+        }
+        let assets: Vec<Value> = res.error_for_status()?.json().await?;
+        if let Some(pkg) = assets
+            .first()
+            .and_then(|a| a.get("binary"))
+            .and_then(|b| b.get("package"))
+        {
+            return Ok(pkg.clone());
         }
     }
+    Err(LauncherError::Java(format!(
+        "No Adoptium Temurin {major_version} binary found for {os}/{arch}"
+    )))
+}
 
-    let target_dir = paths.runtimes_dir().join(format!("temurin-{major_version}"));
-    if target_dir.exists() {
-        std::fs::remove_dir_all(&target_dir)?;
-    }
-    std::fs::create_dir_all(&target_dir)?;
-
+fn extract_archive_to_dir(
+    bytes: &[u8],
+    file_name: &str,
+    target_dir: &Path,
+) -> LauncherResult<()> {
     if file_name.ends_with(".zip") {
-        let cursor = std::io::Cursor::new(&bytes);
+        let cursor = std::io::Cursor::new(bytes);
         let mut archive = zip::ZipArchive::new(cursor)?;
         for i in 0..archive.len() {
             let mut entry = archive.by_index(i)?;
@@ -309,42 +279,167 @@ pub async fn download_adoptium_jre(
             }
         }
     } else {
-        let decoder = flate2::read::GzDecoder::new(std::io::Cursor::new(&bytes));
+        let decoder = flate2::read::GzDecoder::new(std::io::Cursor::new(bytes));
         let mut archive = tar::Archive::new(decoder);
-        archive.unpack(&target_dir)?;
+        archive.unpack(target_dir)?;
     }
+    Ok(())
+}
 
-    let java_bin = find_java_bin_under(&target_dir, 5).ok_or_else(|| {
-        LauncherError::Java(format!(
-            "Extracted Temurin JRE {major_version}, but could not locate Java binary"
-        ))
-    })?;
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if let Ok(meta) = std::fs::metadata(&java_bin) {
-            let mut perms = meta.permissions();
-            perms.set_mode(perms.mode() | 0o111);
-            let _ = std::fs::set_permissions(&java_bin, perms);
-        }
-    }
+pub async fn download_adoptium_jre(
+    client: &reqwest::Client,
+    paths: &AppPaths,
+    major_version: u32,
+    progress: &ProgressSink,
+) -> LauncherResult<JavaInstallation> {
+    let (os, arch) = adoptium_os_and_arch();
 
     progress(DownloadProgressEvent {
         instance_id: "launcher".into(),
-        stage: format!("Temurin JRE {major_version} ready"),
+        stage: format!("Resolving Adoptium Temurin {major_version}"),
+        current: 0,
+        total: 1,
+        current_file: format!("temurin-{major_version}"),
+        bytes_downloaded: 0,
+        done: false,
+    });
+
+    let package = fetch_adoptium_package(client, major_version, os, arch).await?;
+
+    let dl_url = package
+        .get("link")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| LauncherError::Java("Adoptium response missing download link".into()))?;
+    let expected_sha256 = package.get("checksum").and_then(|v| v.as_str());
+    let file_name = package
+        .get("name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("temurin-jre.tar.gz")
+        .to_string();
+
+    progress(DownloadProgressEvent {
+        instance_id: "launcher".into(),
+        stage: format!("Downloading Temurin {major_version}"),
+        current: 0,
+        total: 1,
+        current_file: file_name.clone(),
+        bytes_downloaded: 0,
+        done: false,
+    });
+
+    let bytes = client
+        .get(dl_url)
+        .header("User-Agent", USER_AGENT)
+        .send()
+        .await?
+        .error_for_status()?
+        .bytes()
+        .await?;
+
+    if let Some(expected) = expected_sha256 {
+        let mut hasher = Sha256::new();
+        hasher.update(&bytes);
+        let actual = hex::encode(hasher.finalize());
+        if !actual.eq_ignore_ascii_case(expected.trim()) {
+            return Err(LauncherError::ChecksumMismatch {
+                file: file_name,
+                expected: expected.to_string(),
+                actual,
+            });
+        }
+    }
+
+    let bytes_len = bytes.len() as u64;
+    let target_dir = paths.runtimes_dir().join(format!("temurin-{major_version}"));
+    let staging_dir = paths
+        .runtimes_dir()
+        .join(format!("temurin-{major_version}.staging"));
+    let backup_dir = paths
+        .runtimes_dir()
+        .join(format!("temurin-{major_version}.backup"));
+    let file_name_bg = file_name.clone();
+    let target_bg = target_dir.clone();
+    let staging_bg = staging_dir.clone();
+    let backup_bg = backup_dir.clone();
+
+    let installed = tokio::task::spawn_blocking(move || -> LauncherResult<JavaInstallation> {
+        if staging_bg.exists() {
+            std::fs::remove_dir_all(&staging_bg)?;
+        }
+        std::fs::create_dir_all(&staging_bg)?;
+
+        if let Err(err) = extract_archive_to_dir(&bytes, &file_name_bg, &staging_bg) {
+            let _ = std::fs::remove_dir_all(&staging_bg);
+            return Err(err);
+        }
+
+        let staged_bin = match find_java_bin_under(&staging_bg, 5) {
+            Some(bin) => bin,
+            None => {
+                let _ = std::fs::remove_dir_all(&staging_bg);
+                return Err(LauncherError::Java(format!(
+                    "Extracted Temurin {major_version}, but could not locate Java binary"
+                )));
+            }
+        };
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if let Ok(meta) = std::fs::metadata(&staged_bin) {
+                let mut perms = meta.permissions();
+                perms.set_mode(perms.mode() | 0o111);
+                let _ = std::fs::set_permissions(&staged_bin, perms);
+            }
+        }
+
+        let _ = staged_bin;
+
+        // Swap staging -> target safely so a failed install never destroys an existing runtime
+        if backup_bg.exists() {
+            let _ = std::fs::remove_dir_all(&backup_bg);
+        }
+        let had_existing = target_bg.exists();
+        if had_existing {
+            std::fs::rename(&target_bg, &backup_bg)?;
+        }
+        if let Err(err) = std::fs::rename(&staging_bg, &target_bg) {
+            if had_existing && backup_bg.exists() {
+                let _ = std::fs::rename(&backup_bg, &target_bg);
+            }
+            let _ = std::fs::remove_dir_all(&staging_bg);
+            return Err(err.into());
+        }
+        if backup_bg.exists() {
+            let _ = std::fs::remove_dir_all(&backup_bg);
+        }
+
+        let final_bin = find_java_bin_under(&target_bg, 5).ok_or_else(|| {
+            LauncherError::Java(format!(
+                "Installed Temurin {major_version}, but could not locate Java binary"
+            ))
+        })?;
+
+        inspect_java_binary(&final_bin, true).ok_or_else(|| {
+            LauncherError::Java(format!(
+                "Downloaded Temurin {major_version} failed version probe"
+            ))
+        })
+    })
+    .await
+    .map_err(|e| LauncherError::Java(format!("Runtime extraction task failed: {e}")))??;
+
+    progress(DownloadProgressEvent {
+        instance_id: "launcher".into(),
+        stage: format!("Temurin {major_version} ready"),
         current: 1,
         total: 1,
-        current_file: file_name.to_string(),
-        bytes_downloaded: bytes.len() as u64,
+        current_file: file_name,
+        bytes_downloaded: bytes_len,
         done: true,
     });
 
-    inspect_java_binary(&java_bin, true).ok_or_else(|| {
-        LauncherError::Java(format!(
-            "Downloaded Temurin JRE {major_version} failed version probe"
-        ))
-    })
+    Ok(installed)
 }
 
 pub async fn ensure_java_for_version(
@@ -353,13 +448,23 @@ pub async fn ensure_java_for_version(
     required_major: u32,
     progress: &ProgressSink,
 ) -> LauncherResult<JavaInstallation> {
-    let installed = detect_java_installations(paths);
+    let paths_scan = paths.clone();
+    let installed = tokio::task::spawn_blocking(move || detect_java_installations(&paths_scan))
+        .await
+        .map_err(|e| LauncherError::Java(format!("Java detection task failed: {e}")))?;
+
     // Exact match preferred (especially for legacy Java 8), otherwise newest compatible >= 17 for modern
-    if let Some(exact) = installed.iter().find(|j| j.major_version == required_major) {
+    if let Some(exact) = installed
+        .iter()
+        .find(|j| j.major_version == required_major)
+    {
         return Ok(exact.clone());
     }
     if required_major >= 17 {
-        if let Some(newer) = installed.iter().find(|j| j.major_version >= required_major) {
+        if let Some(newer) = installed
+            .iter()
+            .find(|j| j.major_version >= required_major)
+        {
             return Ok(newer.clone());
         }
     }

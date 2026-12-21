@@ -8,15 +8,17 @@ use futures::stream::{self, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha1::{Digest, Sha1};
+use uuid::Uuid;
 
 use crate::core::events::{DownloadProgressEvent, ProgressSink};
 use crate::core::instances::Instance;
-use crate::core::loaders::{get_loader, maven_coord_to_path};
+use crate::core::loaders::{get_loader, maven_artifact_key, maven_coord_to_path};
 use crate::core::paths::AppPaths;
 use crate::error::{LauncherError, LauncherResult};
 
 pub const MOJANG_MANIFEST_URL: &str =
     "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
+const USER_AGENT: &str = concat!("LoserLauncher/", env!("CARGO_PKG_VERSION"));
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -67,8 +69,18 @@ pub fn current_arch_bits() -> &'static str {
     }
 }
 
+pub fn current_os_arch() -> &'static str {
+    if cfg!(target_arch = "aarch64") {
+        "arm64"
+    } else if cfg!(target_arch = "x86") {
+        "x86"
+    } else {
+        "x86_64"
+    }
+}
+
 /// Evaluate Mojang library/argument OS rules array.
-pub fn rules_allow_os(rules: Option<&Value>, os_name: &str, arch: &str) -> bool {
+pub fn rules_allow_os(rules: Option<&Value>, os_name: &str, os_arch: &str) -> bool {
     let Some(arr) = rules.and_then(|v| v.as_array()) else {
         return true;
     };
@@ -78,7 +90,10 @@ pub fn rules_allow_os(rules: Option<&Value>, os_name: &str, arch: &str) -> bool 
 
     let mut allowed = false;
     for rule in arr {
-        let action = rule.get("action").and_then(|v| v.as_str()).unwrap_or("allow");
+        let action = rule
+            .get("action")
+            .and_then(|v| v.as_str())
+            .unwrap_or("allow");
         if rule.get("features").is_some() {
             // Skip feature-gated args (demo, custom resolution handled separately)
             continue;
@@ -94,7 +109,12 @@ pub fn rules_allow_os(rules: Option<&Value>, os_name: &str, arch: &str) -> bool 
                 let arch_ok = os_obj
                     .get("arch")
                     .and_then(|v| v.as_str())
-                    .map(|a| (a == "x86" && arch == "32") || (a == "x86_64" && arch == "64") || a == arch)
+                    .map(|a| match a {
+                        "x86" => os_arch == "x86" || os_arch == "32",
+                        "x86_64" | "amd64" => os_arch == "x86_64" || os_arch == "64",
+                        "arm64" | "aarch64" => os_arch == "arm64",
+                        other => other == os_arch,
+                    })
                     .unwrap_or(true);
                 name_ok && arch_ok
             }
@@ -121,10 +141,30 @@ pub fn verify_sha1_file(path: &Path, expected: &str) -> bool {
     verify_sha1_bytes(&bytes, expected)
 }
 
-pub async fn fetch_minecraft_versions(client: &reqwest::Client) -> LauncherResult<Vec<MinecraftVersionInfo>> {
+async fn write_atomic_async(dest: &Path, bytes: &[u8]) -> LauncherResult<()> {
+    if let Some(parent) = dest.parent() {
+        tokio::fs::create_dir_all(parent).await?;
+    }
+    let mut tmp_name = dest.file_name().unwrap_or_default().to_os_string();
+    tmp_name.push(format!(".{}.tmp", Uuid::new_v4()));
+    let tmp = dest.with_file_name(tmp_name);
+    if let Err(err) = tokio::fs::write(&tmp, bytes).await {
+        let _ = tokio::fs::remove_file(&tmp).await;
+        return Err(err.into());
+    }
+    if let Err(err) = tokio::fs::rename(&tmp, dest).await {
+        let _ = tokio::fs::remove_file(&tmp).await;
+        return Err(err.into());
+    }
+    Ok(())
+}
+
+pub async fn fetch_minecraft_versions(
+    client: &reqwest::Client,
+) -> LauncherResult<Vec<MinecraftVersionInfo>> {
     let data: Value = client
         .get(MOJANG_MANIFEST_URL)
-        .header("User-Agent", "LoserLauncher/0.1.0")
+        .header("User-Agent", USER_AGENT)
         .send()
         .await?
         .error_for_status()?
@@ -157,15 +197,11 @@ pub async fn download_file_verified(
     if dest.exists() {
         if let Some(sha1) = expected_sha1 {
             if verify_sha1_file(dest, sha1) {
-                return Ok(std::fs::metadata(dest)?.len());
+                return Ok(tokio::fs::metadata(dest).await?.len());
             }
         } else {
-            return Ok(std::fs::metadata(dest)?.len());
+            return Ok(tokio::fs::metadata(dest).await?.len());
         }
-    }
-
-    if let Some(parent) = dest.parent() {
-        std::fs::create_dir_all(parent)?;
     }
 
     let mut last_err = None;
@@ -173,7 +209,7 @@ pub async fn download_file_verified(
         let result = async {
             let bytes = client
                 .get(url)
-                .header("User-Agent", "LoserLauncher/0.1.0")
+                .header("User-Agent", USER_AGENT)
                 .send()
                 .await?
                 .error_for_status()?
@@ -193,9 +229,7 @@ pub async fn download_file_verified(
                 }
             }
 
-            let tmp = dest.with_extension("tmp");
-            std::fs::write(&tmp, &bytes)?;
-            std::fs::rename(&tmp, dest)?;
+            write_atomic_async(dest, &bytes).await?;
             Ok::<u64, LauncherError>(bytes.len() as u64)
         }
         .await;
@@ -205,12 +239,62 @@ pub async fn download_file_verified(
             Err(err) => {
                 last_err = Some(err);
                 if attempt < 2 {
-                    tokio::time::sleep(std::time::Duration::from_millis(350 * (attempt + 1) as u64)).await;
+                    tokio::time::sleep(std::time::Duration::from_millis(
+                        350 * (attempt + 1) as u64,
+                    ))
+                    .await;
                 }
             }
         }
     }
     Err(last_err.unwrap_or_else(|| LauncherError::Process(format!("Failed to download {url}"))))
+}
+
+async fn load_or_fetch_json_cached(
+    client: &reqwest::Client,
+    url: &str,
+    cache_path: &Path,
+    expected_sha1: Option<&str>,
+) -> LauncherResult<Value> {
+    if cache_path.exists() {
+        if let Ok(raw) = tokio::fs::read_to_string(cache_path).await {
+            if let Ok(parsed) = serde_json::from_str::<Value>(&raw) {
+                if expected_sha1
+                    .map(|sha| verify_sha1_bytes(raw.as_bytes(), sha))
+                    .unwrap_or(true)
+                {
+                    return Ok(parsed);
+                }
+            }
+        }
+        let _ = tokio::fs::remove_file(cache_path).await;
+    }
+
+    let bytes = client
+        .get(url)
+        .header("User-Agent", USER_AGENT)
+        .send()
+        .await?
+        .error_for_status()?
+        .bytes()
+        .await?;
+
+    if let Some(expected) = expected_sha1 {
+        if !verify_sha1_bytes(&bytes, expected) {
+            let mut hasher = Sha1::new();
+            hasher.update(&bytes);
+            let actual = hex::encode(hasher.finalize());
+            return Err(LauncherError::ChecksumMismatch {
+                file: cache_path.to_string_lossy().to_string(),
+                expected: expected.to_string(),
+                actual,
+            });
+        }
+    }
+
+    let parsed: Value = serde_json::from_slice(&bytes)?;
+    write_atomic_async(cache_path, &bytes).await?;
+    Ok(parsed)
 }
 
 async fn run_concurrent_downloads(
@@ -294,7 +378,7 @@ fn extract_native_jar(jar_path: &Path, natives_dir: &Path) -> LauncherResult<()>
     Ok(())
 }
 
-fn extract_argument_list(node: Option<&Value>, os_name: &str, arch: &str) -> Vec<String> {
+fn extract_argument_list(node: Option<&Value>, os_name: &str, os_arch: &str) -> Vec<String> {
     let Some(arr) = node.and_then(|v| v.as_array()) else {
         return vec![];
     };
@@ -303,7 +387,7 @@ fn extract_argument_list(node: Option<&Value>, os_name: &str, arch: &str) -> Vec
         if let Some(s) = item.as_str() {
             out.push(s.to_string());
         } else if let Some(obj) = item.as_object() {
-            if !rules_allow_os(obj.get("rules"), os_name, arch) {
+            if !rules_allow_os(obj.get("rules"), os_name, os_arch) {
                 continue;
             }
             if let Some(val) = obj.get("value") {
@@ -330,7 +414,8 @@ pub async fn prepare_instance_files(
     progress: ProgressSink,
 ) -> LauncherResult<ResolvedLaunchBundle> {
     let os_name = current_os_name();
-    let arch = current_arch_bits();
+    let arch_bits = current_arch_bits();
+    let os_arch = current_os_arch();
 
     progress(DownloadProgressEvent {
         instance_id: instance.id.clone(),
@@ -342,7 +427,7 @@ pub async fn prepare_instance_files(
         done: false,
     });
 
-    // 1. Fetch & cache Mojang version JSON
+    // 1. Fetch & cache Mojang version JSON (auto-recovers corrupt cache)
     let versions = fetch_minecraft_versions(client).await?;
     let meta = versions
         .iter()
@@ -355,23 +440,9 @@ pub async fn prepare_instance_files(
         })?;
 
     let version_dir = paths.versions_dir().join(&instance.mc_version);
-    std::fs::create_dir_all(&version_dir)?;
+    tokio::fs::create_dir_all(&version_dir).await?;
     let version_json_path = version_dir.join(format!("{}.json", instance.mc_version));
-    let version_json_text = if version_json_path.exists() {
-        std::fs::read_to_string(&version_json_path)?
-    } else {
-        let text = client
-            .get(&meta.url)
-            .header("User-Agent", "LoserLauncher/0.1.0")
-            .send()
-            .await?
-            .error_for_status()?
-            .text()
-            .await?;
-        std::fs::write(&version_json_path, &text)?;
-        text
-    };
-    let version_json: Value = serde_json::from_str(&version_json_text)?;
+    let version_json = load_or_fetch_json_cached(client, &meta.url, &version_json_path, None).await?;
 
     // Required Java major version (legacy versions omit javaVersion -> Java 8)
     let java_major_version = version_json
@@ -403,59 +474,102 @@ pub async fn prepare_instance_files(
     });
     download_file_verified(client, client_url, &client_jar_path, client_sha1).await?;
 
-    // 3. Libraries & OS natives
+    // 3. Resolve ModLoader (Vanilla / Fabric / Ornithe) BEFORE assembling vanilla libraries
+    // so loader-provided libraries take classpath precedence and avoid duplicate downloads.
+    let loader_impl = get_loader(instance.loader);
+    let loader_patch = loader_impl
+        .resolve_profile(client, &instance.mc_version, instance.loader_version.as_deref())
+        .await?;
+
     let natives_dir = PathBuf::from(&instance.game_dir)
         .join("natives")
         .join(&instance.mc_version);
-    std::fs::create_dir_all(&natives_dir)?;
+    tokio::fs::create_dir_all(&natives_dir).await?;
 
     let mut lib_tasks: Vec<DownloadTask> = Vec::new();
+    let mut seen_lib_dests: HashSet<PathBuf> = HashSet::new();
     let mut native_jars: Vec<PathBuf> = Vec::new();
+    let mut seen_native_jars: HashSet<PathBuf> = HashSet::new();
     let mut classpath_set: HashSet<PathBuf> = HashSet::new();
     let mut classpath: Vec<PathBuf> = Vec::new();
+    let mut loader_lib_keys: HashSet<String> = HashSet::new();
 
+    for lib in loader_patch.libraries {
+        if let Some(key) = maven_artifact_key(&lib.name) {
+            loader_lib_keys.insert(key);
+        }
+        let dest = paths.libraries_dir().join(&lib.path);
+        if seen_lib_dests.insert(dest.clone()) {
+            lib_tasks.push(DownloadTask {
+                url: lib.url,
+                dest: dest.clone(),
+                sha1: lib.sha1,
+                label: lib.name,
+            });
+        }
+        if classpath_set.insert(dest.clone()) {
+            classpath.push(dest);
+        }
+    }
+
+    // 4. Mojang libraries & OS natives (skipping main artifacts overridden by the loader)
     if let Some(libs) = version_json.get("libraries").and_then(|l| l.as_array()) {
         for lib in libs {
-            if !rules_allow_os(lib.get("rules"), os_name, arch) {
+            if !rules_allow_os(lib.get("rules"), os_name, os_arch) {
                 continue;
             }
-            // Main artifact
-            if let Some(artifact) = lib.get("downloads").and_then(|d| d.get("artifact")) {
-                if let (Some(url), Some(rel)) = (
-                    artifact.get("url").and_then(|v| v.as_str()),
-                    artifact.get("path").and_then(|v| v.as_str()),
-                ) {
-                    let dest = paths.libraries_dir().join(rel);
-                    let sha1 = artifact.get("sha1").and_then(|v| v.as_str()).map(|s| s.to_string());
-                    lib_tasks.push(DownloadTask {
-                        url: url.to_string(),
-                        dest: dest.clone(),
-                        sha1,
-                        label: rel.to_string(),
-                    });
-                    if classpath_set.insert(dest.clone()) {
-                        classpath.push(dest);
-                    }
-                }
-            } else if let Some(name) = lib.get("name").and_then(|v| v.as_str()) {
-                if let Ok(rel) = maven_coord_to_path(name) {
-                    let url = format!(
-                        "{}/{}",
-                        lib.get("url")
+            let overridden_by_loader = lib
+                .get("name")
+                .and_then(|v| v.as_str())
+                .and_then(maven_artifact_key)
+                .map(|key| loader_lib_keys.contains(&key))
+                .unwrap_or(false);
+
+            if !overridden_by_loader {
+                if let Some(artifact) = lib.get("downloads").and_then(|d| d.get("artifact")) {
+                    if let (Some(url), Some(rel)) = (
+                        artifact.get("url").and_then(|v| v.as_str()),
+                        artifact.get("path").and_then(|v| v.as_str()),
+                    ) {
+                        let dest = paths.libraries_dir().join(rel);
+                        let sha1 = artifact
+                            .get("sha1")
                             .and_then(|v| v.as_str())
-                            .unwrap_or("https://libraries.minecraft.net")
-                            .trim_end_matches('/'),
-                        rel
-                    );
-                    let dest = paths.libraries_dir().join(&rel);
-                    lib_tasks.push(DownloadTask {
-                        url,
-                        dest: dest.clone(),
-                        sha1: None,
-                        label: rel,
-                    });
-                    if classpath_set.insert(dest.clone()) {
-                        classpath.push(dest);
+                            .map(|s| s.to_string());
+                        if seen_lib_dests.insert(dest.clone()) {
+                            lib_tasks.push(DownloadTask {
+                                url: url.to_string(),
+                                dest: dest.clone(),
+                                sha1,
+                                label: rel.to_string(),
+                            });
+                        }
+                        if classpath_set.insert(dest.clone()) {
+                            classpath.push(dest);
+                        }
+                    }
+                } else if let Some(name) = lib.get("name").and_then(|v| v.as_str()) {
+                    if let Ok(rel) = maven_coord_to_path(name) {
+                        let url = format!(
+                            "{}/{}",
+                            lib.get("url")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("https://libraries.minecraft.net")
+                                .trim_end_matches('/'),
+                            rel
+                        );
+                        let dest = paths.libraries_dir().join(&rel);
+                        if seen_lib_dests.insert(dest.clone()) {
+                            lib_tasks.push(DownloadTask {
+                                url,
+                                dest: dest.clone(),
+                                sha1: None,
+                                label: rel,
+                            });
+                        }
+                        if classpath_set.insert(dest.clone()) {
+                            classpath.push(dest);
+                        }
                     }
                 }
             }
@@ -468,7 +582,7 @@ pub async fn prepare_instance_files(
                     .and_then(|c| c.as_object()),
             ) {
                 if let Some(classifier_tpl) = natives_map.get(os_name).and_then(|v| v.as_str()) {
-                    let classifier_key = classifier_tpl.replace("${arch}", arch);
+                    let classifier_key = classifier_tpl.replace("${arch}", arch_bits);
                     if let Some(native_art) = classifiers.get(&classifier_key) {
                         if let (Some(url), Some(rel)) = (
                             native_art.get("url").and_then(|v| v.as_str()),
@@ -479,36 +593,21 @@ pub async fn prepare_instance_files(
                                 .get("sha1")
                                 .and_then(|v| v.as_str())
                                 .map(|s| s.to_string());
-                            lib_tasks.push(DownloadTask {
-                                url: url.to_string(),
-                                dest: dest.clone(),
-                                sha1,
-                                label: rel.to_string(),
-                            });
-                            native_jars.push(dest);
+                            if seen_lib_dests.insert(dest.clone()) {
+                                lib_tasks.push(DownloadTask {
+                                    url: url.to_string(),
+                                    dest: dest.clone(),
+                                    sha1,
+                                    label: rel.to_string(),
+                                });
+                            }
+                            if seen_native_jars.insert(dest.clone()) {
+                                native_jars.push(dest);
+                            }
                         }
                     }
                 }
             }
-        }
-    }
-
-    // 4. Resolve active ModLoader (Vanilla / Fabric)
-    let loader_impl = get_loader(instance.loader)?;
-    let loader_patch = loader_impl
-        .resolve_profile(client, &instance.mc_version, instance.loader_version.as_deref())
-        .await?;
-
-    for lib in loader_patch.libraries {
-        let dest = paths.libraries_dir().join(&lib.path);
-        lib_tasks.push(DownloadTask {
-            url: lib.url,
-            dest: dest.clone(),
-            sha1: lib.sha1,
-            label: lib.name,
-        });
-        if classpath_set.insert(dest.clone()) {
-            classpath.push(dest);
         }
     }
 
@@ -522,16 +621,24 @@ pub async fn prepare_instance_files(
     )
     .await?;
 
-    for jar in &native_jars {
-        if jar.exists() {
-            extract_native_jar(jar, &natives_dir)?;
-        }
+    if !native_jars.is_empty() {
+        let natives_dir_bg = natives_dir.clone();
+        tokio::task::spawn_blocking(move || -> LauncherResult<()> {
+            for jar in &native_jars {
+                if jar.exists() {
+                    extract_native_jar(jar, &natives_dir_bg)?;
+                }
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|e| LauncherError::Process(format!("Native extraction task failed: {e}")))??;
     }
 
     // Append client JAR last so loader overrides take precedence on classpath
     classpath.push(client_jar_path);
 
-    // 5. Asset index & objects
+    // 5. Asset index & objects (auto-recovers corrupt cache, deduplicates shared hashes)
     let asset_index_obj = version_json
         .get("assetIndex")
         .ok_or_else(|| LauncherError::Process("Missing assetIndex metadata".into()))?;
@@ -548,10 +655,12 @@ pub async fn prepare_instance_files(
     let asset_index_path = paths
         .assets_indexes_dir()
         .join(format!("{asset_index_id}.json"));
-    download_file_verified(client, asset_index_url, &asset_index_path, asset_index_sha1).await?;
+    let index_json =
+        load_or_fetch_json_cached(client, asset_index_url, &asset_index_path, asset_index_sha1)
+            .await?;
 
-    let index_json: Value = serde_json::from_str(&std::fs::read_to_string(&asset_index_path)?)?;
     let mut asset_tasks: Vec<DownloadTask> = Vec::new();
+    let mut seen_asset_dests: HashSet<PathBuf> = HashSet::new();
     if let Some(objects) = index_json.get("objects").and_then(|o| o.as_object()) {
         for (name, obj) in objects {
             let Some(hash) = obj.get("hash").and_then(|v| v.as_str()) else {
@@ -562,13 +671,15 @@ pub async fn prepare_instance_files(
             }
             let prefix = &hash[..2];
             let dest = paths.assets_objects_dir().join(prefix).join(hash);
-            let url = format!("https://resources.download.minecraft.net/{prefix}/{hash}");
-            asset_tasks.push(DownloadTask {
-                url,
-                dest,
-                sha1: Some(hash.to_string()),
-                label: name.clone(),
-            });
+            if seen_asset_dests.insert(dest.clone()) {
+                let url = format!("https://resources.download.minecraft.net/{prefix}/{hash}");
+                asset_tasks.push(DownloadTask {
+                    url,
+                    dest,
+                    sha1: Some(hash.to_string()),
+                    label: name.clone(),
+                });
+            }
         }
     }
 
@@ -598,14 +709,14 @@ pub async fn prepare_instance_files(
     let mut modern_game_args = extract_argument_list(
         version_json.get("arguments").and_then(|a| a.get("game")),
         os_name,
-        arch,
+        os_arch,
     );
     modern_game_args.extend(loader_patch.extra_game_args);
 
     let mut modern_jvm_args = extract_argument_list(
         version_json.get("arguments").and_then(|a| a.get("jvm")),
         os_name,
-        arch,
+        os_arch,
     );
     modern_jvm_args.extend(loader_patch.extra_jvm_args);
 
@@ -648,19 +759,25 @@ mod tests {
     }
 
     #[test]
-    fn evaluates_mojang_os_rules() {
+    fn evaluates_mojang_os_and_arch_rules() {
         let rules = json!([
             { "action": "allow" },
             { "action": "disallow", "os": { "name": "osx" } }
         ]);
-        assert!(rules_allow_os(Some(&rules), "linux", "64"));
-        assert!(rules_allow_os(Some(&rules), "windows", "64"));
-        assert!(!rules_allow_os(Some(&rules), "osx", "64"));
+        assert!(rules_allow_os(Some(&rules), "linux", "x86_64"));
+        assert!(rules_allow_os(Some(&rules), "windows", "x86_64"));
+        assert!(!rules_allow_os(Some(&rules), "osx", "x86_64"));
 
         let linux_only = json!([
             { "action": "allow", "os": { "name": "linux" } }
         ]);
-        assert!(rules_allow_os(Some(&linux_only), "linux", "64"));
-        assert!(!rules_allow_os(Some(&linux_only), "windows", "64"));
+        assert!(rules_allow_os(Some(&linux_only), "linux", "x86_64"));
+        assert!(!rules_allow_os(Some(&linux_only), "windows", "x86_64"));
+
+        let arm_only = json!([
+            { "action": "allow", "os": { "name": "linux", "arch": "arm64" } }
+        ]);
+        assert!(rules_allow_os(Some(&arm_only), "linux", "arm64"));
+        assert!(!rules_allow_os(Some(&arm_only), "linux", "x86_64"));
     }
 }

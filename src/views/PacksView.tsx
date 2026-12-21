@@ -5,13 +5,16 @@ import { PackIcon } from '../components/PackIcon';
 import { getVersionThumbnail } from '../lib/versionThumbnails';
 import type {
   Instance,
+  LaunchState,
   SignaturePack,
   SignatureProgressEvent,
 } from '../types/launcher';
 
 interface PacksViewProps {
   instances: Instance[];
+  launchState: LaunchState;
   packProgress: Record<string, SignatureProgressEvent>;
+  onPackInstallSettled: (packId: string) => void;
   onInstalled: (instance: Instance, skippedCount: number) => void;
   onPlayPack: (instanceId: string) => void;
   onNotify: (msg: string, type?: 'info' | 'error') => void;
@@ -24,7 +27,9 @@ function formatGb(mb: number): string {
 
 export function PacksView({
   instances,
+  launchState,
   packProgress,
+  onPackInstallSettled,
   onInstalled,
   onPlayPack,
   onNotify,
@@ -35,11 +40,22 @@ export function PacksView({
   const [installingIds, setInstallingIds] = useState<Set<string>>(new Set());
 
   useEffect(() => {
+    let cancelled = false;
     api
       .getSignaturePacks()
-      .then(setPacks)
-      .catch(() => setPacks([]));
+      .then((list) => {
+        if (!cancelled) setPacks(list);
+      })
+      .catch(() => {
+        if (!cancelled) setPacks([]);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
+
+  const isLaunchBusy =
+    launchState.state === 'Downloading' || launchState.state === 'Running';
 
   const handleInstall = async (pack: SignaturePack) => {
     setInstallingIds((prev) => new Set(prev).add(pack.id));
@@ -49,6 +65,7 @@ export function PacksView({
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'INSTALL FAILED', 'error');
     } finally {
+      onPackInstallSettled(pack.id);
       setInstallingIds((prev) => {
         const next = new Set(prev);
         next.delete(pack.id);
@@ -122,7 +139,6 @@ export function PacksView({
                       : 'll-card hover:border-white/[0.18]'
                   }`}
                 >
-                  {/* Lunar/OneClient-style Version Thumbnail Banner + Pack Icon */}
                   <div className="relative h-24 w-full overflow-hidden border-b border-white/[0.07] bg-black">
                     <img
                       src={thumb.src}
@@ -137,12 +153,10 @@ export function PacksView({
                       }}
                     />
 
-                    {/* Top-right Tag Pill */}
                     <span className="absolute right-3 top-3 rounded-md border border-white/[0.14] bg-black/70 px-2 py-0.5 font-mono-code text-[9.5px] font-semibold uppercase tracking-[0.12em] text-zinc-100 backdrop-blur-sm">
                       {pack.tag}
                     </span>
 
-                    {/* Bottom-left Framed Pack Icon Crest */}
                     <div className="absolute bottom-2.5 left-3 flex items-center gap-3">
                       <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-white/[0.15] bg-[#0B0B0E]/90 shadow-lg backdrop-blur-sm">
                         <PackIcon packId={pack.id} size={32} />
@@ -162,90 +176,88 @@ export function PacksView({
                     </div>
                   </div>
 
-                  {/* Card Body */}
                   <div className="flex flex-col p-4 pt-3">
-                    {/* Expandable Mod List */}
                     <div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setExpanded((prev) => ({ ...prev, [pack.id]: !prev[pack.id] }))
-                      }
-                      className="inline-flex items-center gap-1.5 font-mono-code text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-400 hover:text-zinc-100 transition-colors cursor-pointer"
-                    >
-                      {activeModCount} / {pack.mods.length} MODS
-                      {isExpanded ? (
-                        <ChevronUp className="h-3.5 w-3.5" />
-                      ) : (
-                        <ChevronDown className="h-3.5 w-3.5" />
-                      )}
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpanded((prev) => ({ ...prev, [pack.id]: !prev[pack.id] }))
+                        }
+                        className="inline-flex items-center gap-1.5 font-mono-code text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-400 hover:text-zinc-100 transition-colors cursor-pointer"
+                      >
+                        {activeModCount} / {pack.mods.length} MODS
+                        {isExpanded ? (
+                          <ChevronUp className="h-3.5 w-3.5" />
+                        ) : (
+                          <ChevronDown className="h-3.5 w-3.5" />
+                        )}
+                      </button>
 
-                    {isExpanded && (
-                      <div className="mt-2 max-h-[140px] overflow-y-auto rounded-lg border border-white/[0.07] bg-black/45 p-1.5 space-y-0.5">
-                        {pack.mods.map((mod) => {
-                          const muted = !mod.required && !includeOptional;
-                          return (
-                            <div
-                              key={mod.slug}
-                              className={`flex items-center justify-between rounded px-2 py-1 font-mono-code text-[11px] ${
-                                muted ? 'text-zinc-600 line-through' : 'text-zinc-200'
-                              }`}
-                            >
-                              <span className="truncate">{mod.slug}</span>
-                              <span
-                                className={`shrink-0 rounded px-1.5 py-[1px] text-[9px] font-semibold tracking-wider ${
-                                  mod.required
-                                    ? 'accent-tint-soft'
-                                    : muted
-                                      ? 'bg-white/[0.03] text-zinc-600'
-                                      : 'bg-white/[0.07] text-zinc-400'
+                      {isExpanded && (
+                        <div className="mt-2 max-h-[140px] overflow-y-auto rounded-lg border border-white/[0.07] bg-black/45 p-1.5 space-y-0.5">
+                          {pack.mods.map((mod) => {
+                            const muted = !mod.required && !includeOptional;
+                            return (
+                              <div
+                                key={mod.slug}
+                                className={`flex items-center justify-between rounded px-2 py-1 font-mono-code text-[11px] ${
+                                  muted ? 'text-zinc-600 line-through' : 'text-zinc-200'
                                 }`}
                               >
-                                {mod.required ? 'REQ' : 'OPT'}
-                              </span>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
+                                <span className="truncate">{mod.slug}</span>
+                                <span
+                                  className={`shrink-0 rounded px-1.5 py-[1px] text-[9px] font-semibold tracking-wider ${
+                                    mod.required
+                                      ? 'accent-tint-soft'
+                                      : muted
+                                        ? 'bg-white/[0.03] text-zinc-600'
+                                        : 'bg-white/[0.07] text-zinc-400'
+                                  }`}
+                                >
+                                  {mod.required ? 'REQ' : 'OPT'}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
 
-                  {/* Action Button / Inline Progress */}
-                  <div className="mt-4 pt-1">
-                    {isInstalling ? (
-                      <div className="relative flex h-10 w-full items-center justify-center overflow-hidden rounded-lg border border-white/[0.14] bg-black/60 px-3">
-                        <div
-                          className="absolute inset-y-0 left-0 ll-progress-fill"
-                          style={{ width: `${Math.max(4, pct)}%` }}
-                        />
-                        <span className="relative z-10 inline-flex items-center gap-2 font-mono-code text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[var(--ll-accent)] truncate">
-                          <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
-                          {progress?.step || 'PREPARING...'}
-                        </span>
-                      </div>
-                    ) : installedInst ? (
-                      <button
-                        id={`pack-play-${pack.id}`}
-                        type="button"
-                        onClick={() => onPlayPack(installedInst.id)}
-                        className="flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-[#10B981] px-4 font-display text-[12.5px] font-bold uppercase tracking-[0.14em] text-[#03170F] hover:bg-[#34D399] transition-colors cursor-pointer"
-                      >
-                        <Play className="h-3.5 w-3.5 fill-current" />
-                        PLAY
-                      </button>
-                    ) : (
-                      <button
-                        id={`pack-install-${pack.id}`}
-                        type="button"
-                        onClick={() => handleInstall(pack)}
-                        className="flex h-10 w-full items-center justify-center gap-2 rounded-lg accent-btn px-4 font-display text-[12.5px] font-bold uppercase tracking-[0.14em] transition-colors cursor-pointer"
-                      >
-                        <Download className="h-3.5 w-3.5" />
-                        INSTALL
-                      </button>
-                    )}
-                  </div>
+                    <div className="mt-4 pt-1">
+                      {isInstalling ? (
+                        <div className="relative flex h-10 w-full items-center justify-center overflow-hidden rounded-lg border border-white/[0.14] bg-black/60 px-3">
+                          <div
+                            className="absolute inset-y-0 left-0 ll-progress-fill"
+                            style={{ width: `${Math.max(4, pct)}%` }}
+                          />
+                          <span className="relative z-10 inline-flex items-center gap-2 font-mono-code text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[var(--ll-accent)] truncate">
+                            <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
+                            {progress?.step || 'PREPARING...'}
+                          </span>
+                        </div>
+                      ) : installedInst ? (
+                        <button
+                          id={`pack-play-${pack.id}`}
+                          type="button"
+                          disabled={isLaunchBusy}
+                          onClick={() => onPlayPack(installedInst.id)}
+                          className="flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-[#10B981] px-4 font-display text-[12.5px] font-bold uppercase tracking-[0.14em] text-[#03170F] hover:bg-[#34D399] disabled:opacity-45 transition-colors cursor-pointer"
+                        >
+                          <Play className="h-3.5 w-3.5 fill-current" />
+                          PLAY
+                        </button>
+                      ) : (
+                        <button
+                          id={`pack-install-${pack.id}`}
+                          type="button"
+                          onClick={() => handleInstall(pack)}
+                          className="flex h-10 w-full items-center justify-center gap-2 rounded-lg accent-btn px-4 font-display text-[12.5px] font-bold uppercase tracking-[0.14em] transition-colors cursor-pointer"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                          INSTALL
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
               );

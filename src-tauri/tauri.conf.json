@@ -23,21 +23,11 @@
       }
     ],
     "security": {
-      "csp": null,
-      "assetProtocol": {
-        "enable": true,
-        "scope": {
-          "allow": [
-            "**"
-          ],
-          "requireLiteralLeadingDot": false
-        }
-      }
+      "csp": null
     }
   },
   "bundle": {
     "active": true,
-    "createUpdaterArtifacts": true,
     "targets": "all",
     "icon": [
       "icons/32x32.png",
@@ -46,13 +36,5 @@
       "icons/icon.ico",
       "icons/icon.png"
     ]
-  },
-  "plugins": {
-    "updater": {
-      "endpoints": [
-        "https://github.com/NaiiJea/Loser-Launcher/releases/latest/download/latest.json"
-      ],
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDQyMDc1QThCMzg1MUY0NDMKUldSRDlGRTRpMW9IUW4wY1ZSK2lVVGYySEl2YmVNa2c3YS9lbVR1bjlZenlkV3FxcGppQnV5d2sK"
-    }
   }
 }

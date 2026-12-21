@@ -1,4 +1,4 @@
-export type ModLoaderKind = 'Vanilla' | 'Fabric' | 'Forge' | 'NeoForge' | 'Ornithe';
+export type ModLoaderKind = 'Vanilla' | 'Fabric' | 'Ornithe';
 
 export interface Instance {
   id: string;
@@ -52,7 +52,7 @@ export interface MinecraftVersionInfo {
   releaseTime: string;
 }
 
-export interface FabricLoaderVersion {
+export interface LoaderVersionInfo {
   version: string;
   stable: boolean;
 }
@@ -141,51 +141,12 @@ export interface InstalledMod {
   displayName: string;
 }
 
-export type ContentPackKind = 'resourcepacks' | 'shaderpacks';
-
-export interface ContentPackItem {
-  fileName: string;
-  isDir: boolean;
-  sizeBytes: number;
-}
-
-export type ColorTheme = 'ice' | 'emerald' | 'crimson' | 'amber' | 'mono';
-export type BackgroundPreset =
-  | 'void'
-  | 'deep-freeze'
-  | 'nether'
-  | 'end'
-  | 'voxel-grid'
-  | 'custom';
-export type UiStyle = 'modern' | 'pixel';
-export type EditionMode = 'java' | 'bedrock';
-
 export interface LauncherSettings {
   defaultRamMinMb: number;
   defaultRamMaxMb: number;
   defaultJvmArgs: string;
-  serverStatusIp: string;
   maxConcurrentDownloads: number;
-  colorTheme: ColorTheme;
-  backgroundPreset: BackgroundPreset;
-  customBackgroundPath: string | null;
-  backgroundBlur: number;
-  backgroundDim: number;
-  uiStyle: UiStyle;
-  discordRpcEnabled: boolean;
-  discordAppId: string | null;
-  setupComplete: boolean;
-}
-
-export interface ServerStatus {
-  ip: string;
-  online: boolean;
-  hostname: string | null;
-  motd: string | null;
-  playersOnline: number;
-  playersMax: number;
-  version: string | null;
-  icon: string | null;
+  javaPathOverride: string | null;
 }
 
 export interface SignatureModSpec {
@@ -218,39 +179,10 @@ export interface InstallSignaturePackResult {
   skippedOptional: string[];
 }
 
-export interface BedrockStatus {
-  available: boolean;
-  comMojangPath: string | null;
-}
-
-export interface SavedSkin {
-  fileName: string;
-  name: string;
-  path: string;
-  sizeBytes: number;
-  modifiedSecs: number;
-}
-
-export interface ApplySkinResult {
-  uploaded: boolean;
-  message: string;
-}
-
-export interface ScreenshotItem {
-  path: string;
-  fileName: string;
-  instanceId: string;
-  instanceName: string;
-  timestampSecs: number;
-  sizeBytes: number;
-}
-
 export type NavTab =
   | 'home'
   | 'instances'
   | 'packs'
   | 'mods'
-  | 'skins'
-  | 'media'
   | 'console'
   | 'settings';

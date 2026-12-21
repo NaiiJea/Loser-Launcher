@@ -4,18 +4,14 @@ import {
   Layers,
   Boxes,
   Package,
-  Shirt,
-  Images,
   Terminal,
   Settings,
   User,
   Check,
   LogIn,
-  Grid2x2,
-  Sparkles,
 } from 'lucide-react';
 import { LoserLogo } from './LoserLogo';
-import type { Account, LaunchState, NavTab, UiStyle } from '../types/launcher';
+import type { Account, LaunchState, NavTab } from '../types/launcher';
 
 interface SidebarProps {
   activeTab: NavTab;
@@ -24,8 +20,6 @@ interface SidebarProps {
   activeAccount: Account | null;
   onSwitchAccount: (accountId: string) => void;
   onOpenMsLogin: () => void;
-  uiStyle: UiStyle;
-  onToggleUiStyle: () => void;
   launchState: LaunchState;
   errorCount: number;
 }
@@ -35,8 +29,6 @@ const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: typeof Play }> = [
   { id: 'instances', label: 'PROFILES', icon: Layers },
   { id: 'packs', label: 'PACKS', icon: Boxes },
   { id: 'mods', label: 'MODS', icon: Package },
-  { id: 'skins', label: 'SKINS', icon: Shirt },
-  { id: 'media', label: 'MEDIA', icon: Images },
   { id: 'console', label: 'CONSOLE', icon: Terminal },
   { id: 'settings', label: 'SETTINGS', icon: Settings },
 ];
@@ -77,9 +69,7 @@ export function AccountBadge({ accountType }: { accountType: Account['accountTyp
   return (
     <span
       className={`inline-flex items-center rounded px-1.5 py-[1px] font-mono-code text-[9.5px] font-medium uppercase tracking-wider leading-tight ${
-        online
-          ? 'bg-[#10B981]/15 text-[#10B981]'
-          : 'bg-white/[0.07] text-zinc-400'
+        online ? 'bg-[#10B981]/15 text-[#10B981]' : 'bg-white/[0.07] text-zinc-400'
       }`}
     >
       {online ? 'ONLINE' : 'OFFLINE'}
@@ -94,8 +84,6 @@ export function Sidebar({
   activeAccount,
   onSwitchAccount,
   onOpenMsLogin,
-  uiStyle,
-  onToggleUiStyle,
   launchState,
   errorCount,
 }: SidebarProps) {
@@ -114,7 +102,6 @@ export function Sidebar({
   }, [popoverOpen]);
 
   const isOnline = activeAccount?.accountType === 'Microsoft';
-  const isPixel = uiStyle === 'pixel';
 
   return (
     <aside className="ll-rail relative z-30 flex h-full w-[64px] shrink-0 flex-col items-center">
@@ -133,7 +120,7 @@ export function Sidebar({
         </button>
       </div>
 
-      {/* Middle 8 icon-only nav items */}
+      {/* Middle 6 icon-only nav items */}
       <nav
         className="flex flex-1 flex-col items-center justify-center gap-1 w-full"
         aria-label="Primary navigation"
@@ -178,27 +165,8 @@ export function Sidebar({
         })}
       </nav>
 
-      {/* Bottom quick style toggle + compact avatar */}
-      <div className="flex w-full shrink-0 flex-col items-center gap-2 pb-3">
-        <div className="group relative flex items-center justify-center">
-          <button
-            id="sidebar-style-toggle"
-            type="button"
-            onClick={onToggleUiStyle}
-            className={`flex h-8 w-8 items-center justify-center rounded-lg border transition-colors cursor-pointer ${
-              isPixel
-                ? 'accent-tint'
-                : 'border-white/[0.08] bg-white/[0.03] text-zinc-500 hover:text-zinc-100 hover:bg-white/[0.07]'
-            }`}
-            aria-label={isPixel ? 'Switch to Modern style' : 'Switch to Pixel style'}
-          >
-            {isPixel ? <Grid2x2 className="h-3.5 w-3.5" /> : <Sparkles className="h-3.5 w-3.5" />}
-          </button>
-          <div className="glass-popover pointer-events-none absolute left-[52px] z-50 whitespace-nowrap rounded-md px-2 py-1 font-mono-code text-[10px] font-semibold tracking-[0.12em] text-zinc-100 opacity-0 translate-x-[-4px] group-hover:opacity-100 group-hover:translate-x-0 transition-all duration-150">
-            {isPixel ? 'MODERN' : 'PIXEL'}
-          </div>
-        </div>
-
+      {/* Bottom compact avatar switcher */}
+      <div className="flex w-full shrink-0 flex-col items-center pb-3">
         <div className="relative flex items-center justify-center" ref={popoverRef}>
           {popoverOpen && (
             <div className="glass-popover absolute bottom-0 left-[56px] z-50 w-[236px] rounded-xl p-2">
