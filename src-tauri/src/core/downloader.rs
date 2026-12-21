@@ -367,11 +367,10 @@ fn extract_native_jar(jar_path: &Path, natives_dir: &Path) -> LauncherResult<()>
     let mut archive = zip::ZipArchive::new(file)?;
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i)?;
-        let name = entry.name().to_string();
-        if entry.is_dir() || name.starts_with("META-INF/") {
+        if entry.is_dir() || entry.name()?.starts_with("META-INF/") {
             continue;
         }
-        let Some(safe_path) = entry.enclosed_name().map(|p| p.to_path_buf()) else {
+        let Some(safe_path) = entry.enclosed_name() else {
             continue;
         };
         let out_path = natives_dir.join(safe_path);

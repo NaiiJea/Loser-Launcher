@@ -264,7 +264,7 @@ fn extract_archive_to_dir(
         let mut archive = zip::ZipArchive::new(cursor)?;
         for i in 0..archive.len() {
             let mut entry = archive.by_index(i)?;
-            let Some(safe) = entry.enclosed_name().map(|p| p.to_path_buf()) else {
+            let Some(safe) = entry.enclosed_name() else {
                 continue;
             };
             let out = target_dir.join(safe);
