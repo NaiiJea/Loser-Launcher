@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  ChevronUp,
+  ChevronDown,
   Check,
   Plus,
   AlertTriangle,
@@ -9,26 +9,41 @@ import {
   Play,
   FolderOpen,
   Package,
-  Boxes,
+  LogIn,
+  Download,
+  Loader2,
+  Layers,
 } from 'lucide-react';
 import { formatPlaytime } from '../lib/tauri';
-import { PackIcon } from '../components/PackIcon';
+import { getVersionBanner } from '../lib/versionBanners';
+import { BentoCard } from '../components/BentoCard';
+import { VersionBanner } from '../components/VersionBanner';
 import { AccountBadge, PlayerAvatar } from '../components/Sidebar';
-import { getVersionThumbnail } from '../lib/versionThumbnails';
 import type {
   Account,
+  ConsoleLogEvent,
   DownloadProgressEvent,
   Instance,
   LaunchState,
   NavTab,
+  SignaturePack,
+  SignatureProgressEvent,
 } from '../types/launcher';
 
 interface HomeViewProps {
   instances: Instance[];
   selectedInstance: Instance | null;
+  accounts: Account[];
   activeAccount: Account | null;
+  packs: SignaturePack[];
+  installingPackIds: Set<string>;
+  packProgress: Record<string, SignatureProgressEvent>;
+  logs: ConsoleLogEvent[];
   onSelectInstance: (id: string) => void;
+  onSwitchAccount: (accountId: string) => void;
+  onOpenMsLogin: () => void;
   onNewInstance: () => void;
+  onInstallPack: (pack: SignaturePack) => void;
   onLaunch: (id: string) => void;
   onKill: () => void;
   onOpenFolder: (id: string) => void;
@@ -37,17 +52,20 @@ interface HomeViewProps {
   onNavigate: (tab: NavTab) => void;
 }
 
-function formatGb(mb: number): string {
-  const gb = mb / 1024;
-  return Number.isInteger(gb) ? `${gb} GB` : `${gb.toFixed(1)} GB`;
-}
-
 export function HomeView({
   instances,
   selectedInstance,
+  accounts,
   activeAccount,
+  packs,
+  installingPackIds,
+  packProgress,
+  logs,
   onSelectInstance,
+  onSwitchAccount,
+  onOpenMsLogin,
   onNewInstance,
+  onInstallPack,
   onLaunch,
   onKill,
   onOpenFolder,
@@ -56,7 +74,9 @@ export function HomeView({
   onNavigate,
 }: HomeViewProps) {
   const [switcherOpen, setSwitcherOpen] = useState(false);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const switcherRef = useRef<HTMLDivElement>(null);
+  const accountMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!switcherOpen) return undefined;
@@ -69,18 +89,29 @@ export function HomeView({
     return () => document.removeEventListener('mousedown', onClick);
   }, [switcherOpen]);
 
+  useEffect(() => {
+    if (!accountMenuOpen) return undefined;
+    const onClick = (e: MouseEvent) => {
+      if (accountMenuRef.current && !accountMenuRef.current.contains(e.target as Node)) {
+        setAccountMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onClick);
+    return () => document.removeEventListener('mousedown', onClick);
+  }, [accountMenuOpen]);
+
   const isDownloading =
     launchState.state === 'Downloading' &&
-    selectedInstance &&
-    launchState.instanceId === selectedInstance.id;
+    Boolean(selectedInstance) &&
+    launchState.instanceId === selectedInstance?.id;
   const isRunning =
     launchState.state === 'Running' &&
-    selectedInstance &&
-    launchState.instanceId === selectedInstance.id;
+    Boolean(selectedInstance) &&
+    launchState.instanceId === selectedInstance?.id;
   const isCrashed =
     launchState.state === 'Crashed' &&
-    selectedInstance &&
-    launchState.instanceId === selectedInstance.id;
+    Boolean(selectedInstance) &&
+    launchState.instanceId === selectedInstance?.id;
   const isBusy = launchState.state === 'Downloading' || launchState.state === 'Running';
 
   const progressPct =
@@ -88,182 +119,139 @@ export function HomeView({
       ? Math.min(100, Math.round((downloadProgress.current / downloadProgress.total) * 100))
       : 0;
 
-  const playtimeSuffix =
-    selectedInstance && (selectedInstance.totalPlaytimeSecs ?? 0) >= 60
-      ? ` • ${formatPlaytime(selectedInstance.totalPlaytimeSecs)}`
-      : '';
-
-  const profileSub = selectedInstance
-    ? `${selectedInstance.mcVersion} • ${selectedInstance.loader.toUpperCase()}${playtimeSuffix}`
-    : 'NO PROFILE';
-
   const stageLabel = downloadProgress
     ? `${downloadProgress.stage.toUpperCase()} ${progressPct}%`
-    : 'STARTING JVM...';
+    : 'STARTING';
 
-  const heroThumb = selectedInstance
-    ? getVersionThumbnail(selectedInstance.mcVersion).src
-    : getVersionThumbnail('1.21.4').src;
+  const isOnline = activeAccount?.accountType === 'Microsoft';
+  const watermarkText = selectedInstance ? selectedInstance.mcVersion : '00';
+  const heroBanner = selectedInstance ? getVersionBanner(selectedInstance.mcVersion) : null;
+  const recentLogs = logs.slice(-3);
+
+  const statusText = isRunning
+    ? 'RUNNING'
+    : isDownloading
+      ? 'DOWNLOADING'
+      : isCrashed
+        ? 'CRASHED'
+        : 'READY';
 
   return (
-    <div className="flex h-full w-full gap-4 p-4 lg:p-5 overflow-hidden select-none">
-      {/* Main Active Profile Hero */}
-      <section className="glass-panel relative flex min-w-0 flex-1 flex-col justify-between overflow-hidden rounded-2xl p-5">
-        <img
-          src={heroThumb}
-          alt=""
+    <div className="grid h-full w-full grid-cols-12 grid-rows-[auto_1fr_auto] gap-3 overflow-hidden select-none">
+      {/* Hero Launch Tile (Col 1-8, Row 1-2) */}
+      <BentoCard
+        as="section"
+        className="relative col-span-12 md:col-span-8 row-span-2 flex min-h-0 flex-col justify-between overflow-hidden p-5"
+      >
+        {/* Oversized Typographic Version Watermark (fallback / depth layer) */}
+        <span
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-30"
-        />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0"
-          style={{
-            background:
-              'linear-gradient(180deg, rgba(6,6,7,0.72) 0%, rgba(6,6,7,0.58) 45%, rgba(6,6,7,0.94) 100%)',
-          }}
-        />
+          className="pointer-events-none select-none absolute -right-2 -top-4 text-[128px] lg:text-[152px] font-extrabold leading-none tracking-tighter text-white/[0.035] tabular-nums"
+        >
+          {watermarkText}
+        </span>
 
-        {/* Top Bar Inside Hero */}
+        {/* Official Version Banner Background (clipped cleanly to 18px tile radius) */}
+        {heroBanner && (
+          <VersionBanner
+            src={heroBanner.src}
+            fallbackSrc={heroBanner.fallbackSrc}
+            scrim="hero"
+            className="pointer-events-none absolute inset-0"
+          />
+        )}
+
+        {/* Top Row: Monochrome State + Profile Switcher */}
         <div className="relative z-10 flex items-center justify-between gap-3">
-          <span className="glass-pill inline-flex h-7 items-center rounded-lg px-2.5 font-mono-code text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-200 max-w-[220px] truncate">
-            {selectedInstance ? selectedInstance.name : 'NO PROFILE'}
-          </span>
-
-          {activeAccount && (
-            <button
-              type="button"
-              onClick={() => onNavigate('settings')}
-              className="glass-pill inline-flex h-7 items-center gap-2 rounded-lg pl-1 pr-2.5 text-zinc-200 hover:border-white/[0.24] transition-colors cursor-pointer"
-            >
-              <PlayerAvatar username={activeAccount.username} size={20} />
-              <span className="font-mono-code text-[10.5px] font-semibold max-w-[120px] truncate">
-                {activeAccount.username}
-              </span>
-              <AccountBadge accountType={activeAccount.accountType} />
-            </button>
-          )}
-        </div>
-
-        {/* Center Active Profile Summary */}
-        <div className="relative z-10 flex flex-col items-center justify-center text-center px-4">
-          {selectedInstance ? (
-            <>
-              {selectedInstance.signaturePackId && (
-                <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl border border-white/[0.14] bg-[#0B0B0E]/85 shadow-xl">
-                  <PackIcon packId={selectedInstance.signaturePackId} size={36} />
-                </div>
-              )}
-              <h1 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight text-white drop-shadow-[0_4px_20px_rgba(0,0,0,0.85)]">
-                {selectedInstance.name}
-              </h1>
-              <div className="mt-2.5 flex flex-wrap items-center justify-center gap-2 font-mono-code text-[11px] font-semibold uppercase tracking-[0.12em]">
-                <span className="rounded-md border border-white/[0.12] bg-black/55 px-2.5 py-0.5 text-zinc-100">
-                  {selectedInstance.mcVersion}
-                </span>
-                <span
-                  className={`rounded-md px-2.5 py-0.5 ${
-                    selectedInstance.loader !== 'Vanilla'
-                      ? 'accent-tint-soft border border-[var(--ll-accent)]/30'
-                      : 'border border-white/[0.1] bg-black/45 text-zinc-400'
-                  }`}
-                >
-                  {selectedInstance.loader}
-                </span>
-                <span className="rounded-md border border-white/[0.1] bg-black/45 px-2.5 py-0.5 text-zinc-300">
-                  {formatGb(selectedInstance.ramMaxMb)}
-                </span>
-              </div>
-            </>
-          ) : (
-            <div className="space-y-2">
-              <h1 className="font-display text-2xl font-bold uppercase tracking-[0.16em] text-zinc-200">
-                NO PROFILES
-              </h1>
-              <p className="font-mono-code text-[11px] uppercase tracking-wider text-zinc-400">
-                Create a profile or install a Signature Pack to begin.
-              </p>
-            </div>
-          )}
-        </div>
-
-        {/* Bottom-Center Launch Dock */}
-        <div className="relative z-20 flex flex-col items-center gap-2 pb-0.5">
-          {isCrashed && (
+          {isCrashed ? (
             <button
               type="button"
               onClick={() => onNavigate('console')}
-              className="glass-pill inline-flex items-center gap-2 rounded-full border-[#EF4444]/40 px-3.5 py-1 font-mono-code text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[#FCA5A5] hover:bg-[#EF4444]/15 transition-colors cursor-pointer"
+              className="inline-flex h-7 items-center gap-2 rounded-full border border-red-500/40 bg-[#08080a]/75 backdrop-blur-md px-3 text-[10px] font-semibold uppercase tracking-[0.12em] text-red-300 hover:bg-red-500/20 transition-colors cursor-pointer"
             >
-              <AlertTriangle className="h-3 w-3 text-[#EF4444]" />
-              CRASHED • VIEW LOG
-              <Terminal className="h-3 w-3" />
+              <AlertTriangle className="h-3 w-3 text-[#f87171]" />
+              CRASHED
             </button>
+          ) : (
+            <div className="inline-flex h-7 items-center gap-2 rounded-full border border-white/[0.14] bg-[#08080a]/65 backdrop-blur-md px-3 text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-100">
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  isRunning
+                    ? 'bg-[#34d399] animate-pulse'
+                    : isDownloading
+                      ? 'bg-[#fbbf24] animate-pulse'
+                      : 'border border-zinc-400 bg-transparent'
+                }`}
+              />
+              {statusText}
+            </div>
           )}
 
-          <div className="relative w-[392px] max-w-full" ref={switcherRef}>
+          <div className="relative" ref={switcherRef}>
+            <button
+              id="launch-profile-switcher-btn"
+              type="button"
+              onClick={() => setSwitcherOpen((v) => !v)}
+              className="inline-flex h-8 items-center gap-2 rounded-[10px] border border-white/[0.14] bg-[#08080a]/65 backdrop-blur-md px-3 text-[10.5px] font-semibold uppercase tracking-wider text-zinc-100 hover:bg-[#08080a]/85 hover:border-white/28 transition-colors cursor-pointer"
+              aria-expanded={switcherOpen}
+              aria-label="Switch profile"
+            >
+              <span className="max-w-[160px] truncate">
+                {selectedInstance ? selectedInstance.name : 'SELECT PROFILE'}
+              </span>
+              <ChevronDown
+                className={`h-3.5 w-3.5 text-zinc-400 transition-transform duration-150 ${
+                  switcherOpen ? 'rotate-180 text-white' : ''
+                }`}
+              />
+            </button>
+
             {switcherOpen && (
-              <div className="glass-popover absolute bottom-full left-0 right-0 z-40 mb-2.5 rounded-xl p-2">
-                <div className="max-h-[210px] overflow-y-auto space-y-0.5">
-                  {instances.map((inst) => {
-                    const active = selectedInstance?.id === inst.id;
-                    const pt =
-                      (inst.totalPlaytimeSecs ?? 0) >= 60
-                        ? ` • ${formatPlaytime(inst.totalPlaytimeSecs)}`
-                        : '';
-                    const thumb = getVersionThumbnail(inst.mcVersion);
-                    return (
-                      <button
-                        key={inst.id}
-                        type="button"
-                        onClick={() => {
-                          onSelectInstance(inst.id);
-                          setSwitcherOpen(false);
-                        }}
-                        className={`flex w-full items-center justify-between gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors cursor-pointer ${
-                          active
-                            ? 'bg-white/[0.09] text-white'
-                            : 'text-zinc-300 hover:bg-white/[0.05]'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <div className="relative h-[28px] w-[42px] shrink-0 overflow-hidden rounded border border-white/[0.12] bg-black">
-                            <img
-                              src={thumb.src}
-                              alt={inst.mcVersion}
-                              className="h-full w-full object-cover"
-                            />
-                            {inst.signaturePackId && (
-                              <div className="absolute bottom-0.5 right-0.5 flex h-4 w-4 items-center justify-center rounded-sm bg-black/80">
-                                <PackIcon packId={inst.signaturePackId} size={13} />
-                              </div>
-                            )}
-                          </div>
+              <div className="bento-popover absolute right-0 top-full z-40 mt-2 w-[264px] p-2">
+                <div className="max-h-[210px] overflow-y-auto space-y-1">
+                  {instances.length === 0 ? (
+                    <div className="px-2.5 py-2 text-[10.5px] uppercase text-zinc-500">
+                      NO PROFILES
+                    </div>
+                  ) : (
+                    instances.map((inst) => {
+                      const active = selectedInstance?.id === inst.id;
+                      return (
+                        <button
+                          key={inst.id}
+                          type="button"
+                          onClick={() => {
+                            onSelectInstance(inst.id);
+                            setSwitcherOpen(false);
+                          }}
+                          className={`flex w-full items-center justify-between gap-2 rounded-[10px] px-2.5 py-2 text-left transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-white/[0.1] text-white'
+                              : 'text-zinc-300 hover:bg-white/[0.05]'
+                          }`}
+                        >
                           <div className="min-w-0">
                             <div className="truncate text-[12.5px] font-semibold leading-tight">
                               {inst.name}
                             </div>
-                            <div className="mt-0.5 font-mono-code text-[9.5px] uppercase tracking-wider text-zinc-400">
-                              {inst.mcVersion} • {inst.loader}
-                              {pt}
+                            <div className="mt-0.5 text-[9.5px] uppercase tracking-wider text-zinc-400 tabular-nums">
+                              {inst.mcVersion} · {inst.loader.toUpperCase()}
                             </div>
                           </div>
-                        </div>
-                        {active && (
-                          <Check className="h-3.5 w-3.5 shrink-0 text-[var(--ll-accent)]" />
-                        )}
-                      </button>
-                    );
-                  })}
+                          {active && <Check className="h-3.5 w-3.5 shrink-0 text-white" />}
+                        </button>
+                      );
+                    })
+                  )}
                 </div>
-                <div className="mt-1 border-t border-white/[0.08] pt-1">
+                <div className="mt-1.5 border-t border-white/[0.09] pt-1.5">
                   <button
                     type="button"
                     onClick={() => {
                       setSwitcherOpen(false);
                       onNewInstance();
                     }}
-                    className="flex w-full items-center gap-2 rounded-lg px-3 py-1.5 font-mono-code text-[10.5px] font-semibold uppercase tracking-[0.1em] text-[var(--ll-accent)] hover:bg-white/[0.06] transition-colors cursor-pointer"
+                    className="flex w-full items-center gap-2 rounded-[10px] px-2.5 py-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-white hover:bg-white/[0.08] transition-colors cursor-pointer"
                   >
                     <Plus className="h-3.5 w-3.5" />
                     NEW PROFILE
@@ -271,248 +259,438 @@ export function HomeView({
                 </div>
               </div>
             )}
-
-            <div className="glass-dock flex h-[60px] w-full items-stretch overflow-hidden rounded-xl">
-              {selectedInstance ? (
-                isDownloading ? (
-                  <div className="relative flex flex-1 flex-col items-center justify-center overflow-hidden bg-[#09090D]/90 px-4">
-                    <div
-                      className="absolute inset-y-0 left-0 ll-progress-fill"
-                      style={{ width: `${Math.max(4, progressPct)}%` }}
-                    />
-                    <span className="relative z-10 font-mono-code text-[11px] font-semibold uppercase tracking-[0.1em] text-[var(--ll-accent)] truncate max-w-full">
-                      {stageLabel}
-                    </span>
-                    <span className="relative z-10 mt-0.5 font-mono-code text-[9.5px] uppercase tracking-[0.08em] text-zinc-400">
-                      {profileSub}
-                    </span>
-                  </div>
-                ) : isRunning ? (
-                  <button
-                    id="kill-instance-btn"
-                    type="button"
-                    onClick={onKill}
-                    className="flex flex-1 flex-col items-center justify-center bg-[#EF4444] text-white hover:bg-red-600 transition-colors cursor-pointer"
-                  >
-                    <span className="inline-flex items-center gap-2 font-display text-[15px] font-bold uppercase tracking-[0.18em] leading-none">
-                      <Square className="h-3.5 w-3.5 fill-current" />
-                      STOP
-                    </span>
-                    <span className="mt-1 font-mono-code text-[9.5px] uppercase tracking-[0.1em] text-white/80">
-                      {profileSub}
-                    </span>
-                  </button>
-                ) : (
-                  <button
-                    id="play-instance-btn"
-                    type="button"
-                    disabled={isBusy}
-                    onClick={() => onLaunch(selectedInstance.id)}
-                    className="launch-btn-hero flex flex-1 flex-col items-center justify-center disabled:opacity-50 cursor-pointer"
-                  >
-                    <span className="font-display text-[15px] font-extrabold uppercase tracking-[0.2em] leading-none">
-                      LAUNCH
-                    </span>
-                    <span className="mt-1 font-mono-code text-[9.5px] font-semibold uppercase tracking-[0.12em] opacity-80">
-                      {profileSub}
-                    </span>
-                  </button>
-                )
-              ) : (
-                <button
-                  type="button"
-                  onClick={onNewInstance}
-                  className="launch-btn-hero flex flex-1 flex-col items-center justify-center cursor-pointer"
-                >
-                  <span className="font-display text-[14px] font-extrabold uppercase tracking-[0.18em] leading-none">
-                    NEW PROFILE
-                  </span>
-                </button>
-              )}
-
-              <button
-                id="launch-profile-switcher-btn"
-                type="button"
-                onClick={() => setSwitcherOpen((v) => !v)}
-                className="flex w-12 shrink-0 items-center justify-center border-l border-white/[0.12] bg-[#0B0B10]/88 text-zinc-300 hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
-                aria-label="Switch profile"
-                aria-expanded={switcherOpen}
-              >
-                <ChevronUp
-                  className={`h-4 w-4 transition-transform duration-150 ${
-                    switcherOpen ? 'rotate-180 text-[var(--ll-accent)]' : ''
-                  }`}
-                />
-              </button>
-            </div>
           </div>
         </div>
-      </section>
 
-      {/* Right Utility Panel: Profiles + Active Specs */}
-      <aside className="glass-panel hidden md:flex w-[276px] xl:w-[296px] shrink-0 flex-col rounded-2xl overflow-hidden">
-        <div className="flex min-h-0 flex-1 flex-col">
-          <div className="flex items-center justify-between border-b border-white/[0.08] px-4 py-3 shrink-0">
-            <div className="flex items-center gap-2">
-              <span className="font-display text-[11.5px] font-bold uppercase tracking-[0.16em] text-zinc-100">
-                PROFILES
-              </span>
-              <span className="rounded bg-white/[0.07] px-1.5 py-[1px] font-mono-code text-[9.5px] text-zinc-400">
-                {instances.length}
-              </span>
+        {/* Center Typography: Active Profile + Telemetry Pills (or Quick Pack Install Chips) */}
+        <div className="relative z-10 my-auto flex flex-col items-start gap-3 py-4">
+          {selectedInstance ? (
+            <>
+              <h1 className="max-w-full truncate text-3xl lg:text-4xl font-bold tracking-tight text-white drop-shadow-[0_2px_14px_rgba(0,0,0,0.65)]">
+                {selectedInstance.name}
+              </h1>
+              <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.08em] tabular-nums">
+                <span className="rounded-[10px] border border-white/[0.22] bg-[#08080a]/70 backdrop-blur-md px-2.5 py-1 text-white">
+                  {selectedInstance.mcVersion}
+                </span>
+                <span className="rounded-[10px] border border-white/[0.14] bg-[#08080a]/65 backdrop-blur-md px-2.5 py-1 text-zinc-200">
+                  {selectedInstance.loader.toUpperCase()}
+                </span>
+                <span className="rounded-[10px] border border-white/[0.14] bg-[#08080a]/65 backdrop-blur-md px-2.5 py-1 text-zinc-300">
+                  {selectedInstance.ramMaxMb} MB
+                </span>
+                <span className="rounded-[10px] border border-white/[0.14] bg-[#08080a]/65 backdrop-blur-md px-2.5 py-1 text-zinc-300">
+                  {selectedInstance.modCount} MODS
+                </span>
+              </div>
+            </>
+          ) : (
+            <div className="w-full space-y-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-[12px] border border-white/[0.08] bg-white/[0.04] text-zinc-400">
+                <Layers className="h-4 w-4" strokeWidth={1.6} />
+              </div>
+              <h1 className="text-2xl lg:text-3xl font-bold uppercase tracking-[0.08em] text-white">
+                NO PROFILE
+              </h1>
+              {packs.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  {packs.map((pack) => {
+                    const installing = installingPackIds.has(pack.id);
+                    const pct = packProgress[pack.id]?.percent ?? 0;
+                    return (
+                      <button
+                        key={pack.id}
+                        type="button"
+                        disabled={installing}
+                        onClick={() => onInstallPack(pack)}
+                        className="bento-btn-ghost inline-flex h-8 items-center gap-2 px-3 text-[10.5px] font-semibold uppercase tracking-wider tabular-nums disabled:opacity-60 cursor-pointer"
+                      >
+                        {installing ? (
+                          <Loader2 className="h-3 w-3 animate-spin text-white" />
+                        ) : (
+                          <Download className="h-3 w-3 text-zinc-400" />
+                        )}
+                        <span>{pack.name}</span>
+                        <span className="text-zinc-500">
+                          {installing ? `${pct}%` : pack.mcVersion}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
+          )}
+        </div>
+
+        {/* Bottom Wide Launch / Inline Progress / Stop Button */}
+        <div className="relative z-10 w-full">
+          {selectedInstance ? (
+            isDownloading ? (
+              <div className="relative flex h-12 w-full items-center justify-between overflow-hidden rounded-[10px] border border-white/25 bg-black/50 px-4">
+                <div
+                  className="bento-progress-fill absolute inset-y-0 left-0"
+                  style={{ width: `${Math.max(4, progressPct)}%` }}
+                />
+                <span className="relative z-10 text-[11.5px] font-semibold uppercase tracking-[0.12em] text-white truncate">
+                  {stageLabel}
+                </span>
+                <span className="relative z-10 text-[11px] font-semibold text-zinc-300 tabular-nums">
+                  {progressPct}%
+                </span>
+              </div>
+            ) : isRunning ? (
+              <button
+                id="kill-instance-btn"
+                type="button"
+                onClick={onKill}
+                className="flex h-12 w-full items-center justify-center gap-2 rounded-[10px] border border-red-500/45 bg-red-500/20 text-[13px] font-bold uppercase tracking-[0.18em] text-red-200 hover:bg-red-500/30 transition-colors cursor-pointer"
+              >
+                <Square className="h-3.5 w-3.5 fill-current" />
+                STOP
+              </button>
+            ) : (
+              <button
+                id="play-instance-btn"
+                type="button"
+                disabled={isBusy}
+                onClick={() => onLaunch(selectedInstance.id)}
+                className="bento-btn-accent flex h-12 w-full items-center justify-center gap-2 text-[13.5px] font-extrabold uppercase tracking-[0.2em] disabled:opacity-45 cursor-pointer"
+              >
+                <Play className="h-4 w-4 fill-current" />
+                LAUNCH
+              </button>
+            )
+          ) : (
             <button
               type="button"
               onClick={onNewInstance}
-              className="flex h-6 w-6 items-center justify-center rounded-md border border-white/[0.1] bg-white/[0.04] text-zinc-300 hover:border-[var(--ll-accent)]/50 hover:text-[var(--ll-accent)] transition-colors cursor-pointer"
-              title="New Profile"
-              aria-label="New profile"
+              className="bento-btn-accent flex h-12 w-full items-center justify-center gap-2 text-[13px] font-extrabold uppercase tracking-[0.16em] cursor-pointer"
             >
-              <Plus className="h-3.5 w-3.5" />
+              <Plus className="h-4 w-4" strokeWidth={2.5} />
+              NEW PROFILE
             </button>
+          )}
+        </div>
+      </BentoCard>
+
+      {/* Account Tile (Col 9-12, Row 1) */}
+      <BentoCard
+        as="section"
+        className="relative col-span-12 md:col-span-4 row-span-1 flex items-center justify-between gap-3 p-4"
+      >
+        <div className="flex min-w-0 items-center gap-3">
+          <div className="relative shrink-0">
+            <PlayerAvatar username={activeAccount?.username ?? ''} size={40} />
+            <span
+              className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-[#101012] ${
+                isOnline ? 'bg-[#34d399]' : 'border border-zinc-400 bg-[#101012]'
+              }`}
+            />
           </div>
-
-          <div className="min-h-0 flex-1 overflow-y-auto p-2.5 space-y-1.5">
-            {instances.length === 0 ? (
-              <div className="flex h-full items-center justify-center font-mono-code text-[10px] uppercase tracking-[0.16em] text-zinc-500">
-                NO PROFILES
-              </div>
-            ) : (
-              instances.map((inst) => {
-                const active = selectedInstance?.id === inst.id;
-                const pt = formatPlaytime(inst.totalPlaytimeSecs);
-                const thumb = getVersionThumbnail(inst.mcVersion);
-                return (
-                  <div
-                    key={inst.id}
-                    onClick={() => onSelectInstance(inst.id)}
-                    className={`group relative flex items-center justify-between gap-2.5 rounded-xl border px-2.5 py-2 cursor-pointer transition-colors ${
-                      active ? 'll-card-active' : 'll-card hover:border-white/[0.16]'
-                    }`}
-                  >
-                    {active && (
-                      <span className="absolute left-0 top-2.5 bottom-2.5 w-[2.5px] rounded-r-full bg-[var(--ll-accent)]" />
-                    )}
-                    <div className="relative h-[36px] w-[44px] shrink-0 overflow-hidden rounded-lg border border-white/[0.12] bg-black ml-0.5">
-                      <img
-                        src={thumb.src}
-                        alt={inst.mcVersion}
-                        className="h-full w-full object-cover"
-                      />
-                      {inst.signaturePackId && (
-                        <div className="absolute bottom-0.5 right-0.5 flex h-[18px] w-[18px] items-center justify-center rounded-sm border border-white/[0.16] bg-black/85">
-                          <PackIcon packId={inst.signaturePackId} size={14} />
-                        </div>
-                      )}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate font-display text-[12px] font-semibold text-zinc-100 leading-tight">
-                        {inst.name}
-                      </div>
-                      <div className="mt-1 flex items-center gap-1 font-mono-code text-[9px] uppercase tracking-wider text-zinc-400">
-                        <span>{inst.mcVersion}</span>
-                        <span className="text-zinc-600">•</span>
-                        <span className={inst.loader !== 'Vanilla' ? 'text-[var(--ll-accent)]' : ''}>
-                          {inst.loader}
-                        </span>
-                        <span className="text-zinc-600">•</span>
-                        <span>{pt}</span>
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onLaunch(inst.id);
-                      }}
-                      className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-all cursor-pointer disabled:opacity-35 ${
-                        active
-                          ? 'accent-btn'
-                          : 'border border-white/[0.08] bg-white/[0.04] text-zinc-400 opacity-75 group-hover:opacity-100 hover:border-[var(--ll-accent)]/50 hover:text-[var(--ll-accent)]'
-                      }`}
-                      title={`Launch ${inst.name}`}
-                      aria-label={`Launch ${inst.name}`}
-                    >
-                      <Play className="h-3 w-3 fill-current ml-0.5" />
-                    </button>
-                  </div>
-                );
-              })
-            )}
+          <div className="min-w-0">
+            <div className="truncate text-[13.5px] font-semibold text-white leading-tight">
+              {activeAccount ? activeAccount.username : 'NO ACCOUNT'}
+            </div>
+            <div className="mt-1">
+              {activeAccount ? (
+                <AccountBadge accountType={activeAccount.accountType} />
+              ) : (
+                <span className="text-[9.5px] font-semibold uppercase tracking-wider text-zinc-500">
+                  OFFLINE
+                </span>
+              )}
+            </div>
           </div>
         </div>
 
-        {selectedInstance && (
-          <div className="shrink-0 border-t border-white/[0.08] bg-black/28 p-3.5 space-y-2.5">
-            <div className="font-mono-code text-[9.5px] font-semibold uppercase tracking-[0.16em] text-zinc-500">
-              SPECS
-            </div>
-            <div className="grid grid-cols-2 gap-1.5">
-              <div className="ll-card rounded-lg px-2.5 py-2">
-                <div className="font-mono-code text-[8.5px] uppercase tracking-[0.14em] text-zinc-500">
-                  RAM
-                </div>
-                <div className="mt-0.5 font-mono-code text-[12px] font-semibold text-zinc-100">
-                  {formatGb(selectedInstance.ramMaxMb)}
-                </div>
-              </div>
-              <div className="ll-card rounded-lg px-2.5 py-2">
-                <div className="font-mono-code text-[8.5px] uppercase tracking-[0.14em] text-zinc-500">
-                  MODS
-                </div>
-                <div className="mt-0.5 font-mono-code text-[12px] font-semibold text-zinc-100">
-                  {selectedInstance.modCount}
-                </div>
-              </div>
-              <div className="ll-card rounded-lg px-2.5 py-2">
-                <div className="font-mono-code text-[8.5px] uppercase tracking-[0.14em] text-zinc-500">
-                  TIME
-                </div>
-                <div className="mt-0.5 font-mono-code text-[12px] font-semibold text-[var(--ll-accent)]">
-                  {formatPlaytime(selectedInstance.totalPlaytimeSecs)}
-                </div>
-              </div>
-              <div className="ll-card rounded-lg px-2.5 py-2">
-                <div className="font-mono-code text-[8.5px] uppercase tracking-[0.14em] text-zinc-500">
-                  LOADER
-                </div>
-                <div className="mt-0.5 truncate font-mono-code text-[11px] font-semibold uppercase text-zinc-100">
-                  {selectedInstance.loader}
-                </div>
-              </div>
-            </div>
+        <div className="relative shrink-0" ref={accountMenuRef}>
+          {activeAccount ? (
+            <button
+              type="button"
+              onClick={() => setAccountMenuOpen((v) => !v)}
+              className="bento-btn-ghost h-8 px-3 text-[10px] font-semibold uppercase tracking-wider cursor-pointer"
+            >
+              SWITCH
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onOpenMsLogin}
+              className="bento-btn-accent h-8 px-3 text-[10px] font-bold uppercase tracking-wider cursor-pointer"
+            >
+              LOGIN
+            </button>
+          )}
 
-            <div className="grid grid-cols-3 gap-1.5">
-              <button
-                type="button"
-                onClick={() => onNavigate('mods')}
-                className="flex h-8 items-center justify-center gap-1 rounded-lg border border-white/[0.08] bg-white/[0.04] font-mono-code text-[9.5px] font-semibold uppercase tracking-wider text-zinc-300 hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
-              >
-                <Package className="h-3 w-3 text-zinc-400" />
+          {accountMenuOpen && (
+            <div className="bento-popover absolute right-0 top-full z-40 mt-2 w-[224px] p-2">
+              <div className="max-h-[168px] overflow-y-auto space-y-0.5">
+                {accounts.map((acc) => (
+                  <button
+                    key={acc.id}
+                    type="button"
+                    onClick={() => {
+                      onSwitchAccount(acc.id);
+                      setAccountMenuOpen(false);
+                    }}
+                    className={`flex w-full items-center gap-2 rounded-[10px] px-2 py-1.5 text-left transition-colors cursor-pointer ${
+                      acc.isActive
+                        ? 'bg-white/[0.1] text-white'
+                        : 'text-zinc-300 hover:bg-white/[0.05]'
+                    }`}
+                  >
+                    <PlayerAvatar username={acc.username} size={22} />
+                    <span className="min-w-0 flex-1 truncate text-[12px] font-medium">
+                      {acc.username}
+                    </span>
+                    {acc.isActive && <Check className="h-3.5 w-3.5 shrink-0 text-white" />}
+                  </button>
+                ))}
+              </div>
+              <div className="mt-1.5 border-t border-white/[0.09] pt-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAccountMenuOpen(false);
+                    onOpenMsLogin();
+                  }}
+                  className="flex w-full items-center gap-2 rounded-[10px] px-2 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-white hover:bg-white/[0.08] cursor-pointer"
+                >
+                  <LogIn className="h-3.5 w-3.5" />
+                  MICROSOFT
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </BentoCard>
+
+      {/* Quick Profiles / Signature Packs Fallback Tile (Col 9-12, Row 2) */}
+      <BentoCard
+        as="section"
+        className="col-span-12 md:col-span-4 row-span-1 flex min-h-0 flex-col overflow-hidden p-4"
+      >
+        <div className="flex shrink-0 items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="text-[10.5px] font-semibold uppercase tracking-[0.14em] text-zinc-400">
+              {instances.length === 0 ? 'SIGNATURE PACKS' : 'PROFILES'}
+            </span>
+            <span className="rounded-[6px] bg-white/[0.07] px-1.5 py-[1px] text-[9.5px] font-semibold text-zinc-400 tabular-nums">
+              {instances.length === 0 ? packs.length : instances.length}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onNewInstance}
+            className="bento-btn-ghost flex h-6 w-6 items-center justify-center cursor-pointer"
+            aria-label="New profile"
+          >
+            <Plus className="h-3.5 w-3.5" />
+          </button>
+        </div>
+
+        <div className="mt-2.5 min-h-0 flex-1 overflow-y-auto space-y-1.5 pr-0.5">
+          {instances.length === 0 ? (
+            packs.map((pack) => {
+              const installing = installingPackIds.has(pack.id);
+              const pct = packProgress[pack.id]?.percent ?? 0;
+              return (
+                <button
+                  key={pack.id}
+                  type="button"
+                  disabled={installing}
+                  onClick={() => onInstallPack(pack)}
+                  className="bento-inner flex w-full items-center justify-between gap-2 px-3 py-2 text-left hover:bg-white/[0.07] hover:border-white/[0.2] transition-colors disabled:opacity-60 cursor-pointer"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-[12.5px] font-semibold text-white">
+                      {pack.name}
+                    </div>
+                    <div className="mt-0.5 text-[9.5px] font-medium uppercase tracking-wider text-zinc-400 tabular-nums">
+                      {pack.mcVersion} · {pack.loader.toUpperCase()}
+                    </div>
+                  </div>
+                  <span className="inline-flex shrink-0 items-center gap-1 rounded-[7px] border border-white/[0.14] bg-white/[0.06] px-2 py-1 text-[9.5px] font-semibold uppercase tracking-wider text-white tabular-nums">
+                    {installing ? (
+                      <>
+                        <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                        {pct}%
+                      </>
+                    ) : (
+                      'INSTALL'
+                    )}
+                  </span>
+                </button>
+              );
+            })
+          ) : (
+            instances.map((inst) => {
+              const active = selectedInstance?.id === inst.id;
+              return (
+                <button
+                  key={inst.id}
+                  type="button"
+                  onClick={() => onSelectInstance(inst.id)}
+                  className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-left transition-colors cursor-pointer ${
+                    active ? 'bento-inner-active' : 'bento-inner hover:bg-white/[0.07]'
+                  }`}
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                          active ? 'bg-white' : 'border border-zinc-500 bg-transparent'
+                        }`}
+                      />
+                      <span className="truncate text-[12.5px] font-semibold text-zinc-100">
+                        {inst.name}
+                      </span>
+                    </div>
+                    <div className="mt-1 pl-3.5 text-[9.5px] font-medium uppercase tracking-wider text-zinc-400 tabular-nums">
+                      {inst.mcVersion} · {inst.loader.toUpperCase()}
+                    </div>
+                  </div>
+                  <span className="shrink-0 text-[10px] font-medium text-zinc-400 tabular-nums">
+                    {formatPlaytime(inst.totalPlaytimeSecs)}
+                  </span>
+                </button>
+              );
+            })
+          )}
+        </div>
+      </BentoCard>
+
+      {/* Bottom 3-Part Utility Row (Col 1-12, Row 3) */}
+      <div className="col-span-12 grid grid-cols-12 gap-3">
+        {/* Specs Tile */}
+        <BentoCard as="section" className="col-span-12 md:col-span-4 flex flex-col justify-between gap-2 p-3.5">
+          <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-400">
+            SPECS
+          </div>
+          <div className="grid grid-cols-4 gap-1.5 tabular-nums">
+            <div className="bento-inner px-2 py-1.5 min-w-0">
+              <div className="text-[8.5px] font-semibold uppercase tracking-wider text-zinc-500">
+                LOADER
+              </div>
+              <div className="mt-0.5 truncate text-[11px] font-semibold uppercase text-zinc-100">
+                {selectedInstance ? selectedInstance.loader : '—'}
+              </div>
+            </div>
+            <div className="bento-inner px-2 py-1.5 min-w-0">
+              <div className="text-[8.5px] font-semibold uppercase tracking-wider text-zinc-500">
+                RAM
+              </div>
+              <div className="mt-0.5 truncate text-[11px] font-semibold text-zinc-100">
+                {selectedInstance ? `${selectedInstance.ramMaxMb}` : '—'}
+              </div>
+            </div>
+            <div className="bento-inner px-2 py-1.5 min-w-0">
+              <div className="text-[8.5px] font-semibold uppercase tracking-wider text-zinc-500">
                 MODS
-              </button>
-              <button
-                type="button"
-                onClick={() => onNavigate('packs')}
-                className="flex h-8 items-center justify-center gap-1 rounded-lg border border-white/[0.08] bg-white/[0.04] font-mono-code text-[9.5px] font-semibold uppercase tracking-wider text-zinc-300 hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
-              >
-                <Boxes className="h-3 w-3 text-zinc-400" />
-                PACKS
-              </button>
-              <button
-                type="button"
-                onClick={() => onOpenFolder(selectedInstance.id)}
-                className="flex h-8 items-center justify-center gap-1 rounded-lg border border-white/[0.08] bg-white/[0.04] font-mono-code text-[9.5px] font-semibold uppercase tracking-wider text-zinc-300 hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
-              >
-                <FolderOpen className="h-3 w-3 text-zinc-400" />
-                FOLDER
-              </button>
+              </div>
+              <div className="mt-0.5 truncate text-[11px] font-semibold text-zinc-100">
+                {selectedInstance ? selectedInstance.modCount : '—'}
+              </div>
+            </div>
+            <div className="bento-inner px-2 py-1.5 min-w-0">
+              <div className="text-[8.5px] font-semibold uppercase tracking-wider text-zinc-500">
+                TIME
+              </div>
+              <div className="mt-0.5 truncate text-[11px] font-semibold text-white">
+                {selectedInstance ? formatPlaytime(selectedInstance.totalPlaytimeSecs) : '—'}
+              </div>
             </div>
           </div>
-        )}
-      </aside>
+        </BentoCard>
+
+        {/* Live 3-Line Console Ticker */}
+        <BentoCard
+          as="section"
+          interactive
+          onClick={() => onNavigate('console')}
+          className="col-span-12 md:col-span-5 flex flex-col justify-between gap-1.5 p-3.5 cursor-pointer"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-400">
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  isRunning
+                    ? 'bg-[#34d399] animate-pulse'
+                    : isDownloading
+                      ? 'bg-[#fbbf24] animate-pulse'
+                      : 'border border-zinc-500 bg-transparent'
+                }`}
+              />
+              CONSOLE
+            </span>
+            <span className="text-[9.5px] font-semibold uppercase tracking-wider text-zinc-500">
+              {launchState.state}
+            </span>
+          </div>
+          <div className="bento-inner flex h-[48px] flex-col justify-center overflow-hidden px-2.5 py-1 space-y-0.5">
+            {recentLogs.length === 0 ? (
+              <div className="truncate text-[10.5px] text-zinc-500 tabular-nums">
+                {launchState.message || 'IDLE — NO OUTPUT'}
+              </div>
+            ) : (
+              recentLogs.map((entry, i) => (
+                <div
+                  key={`${entry.timestamp}-${i}`}
+                  className="flex items-center gap-2 text-[10px] leading-tight tabular-nums"
+                >
+                  <span className="shrink-0 text-zinc-600">{entry.timestamp}</span>
+                  <span
+                    className={`truncate ${
+                      entry.level === 'ERROR'
+                        ? 'text-[#f87171]'
+                        : entry.level === 'WARN'
+                          ? 'text-[#fbbf24]'
+                          : 'text-zinc-400'
+                    }`}
+                  >
+                    {entry.line}
+                  </span>
+                </div>
+              ))
+            )}
+          </div>
+        </BentoCard>
+
+        {/* Quick Actions Tile */}
+        <BentoCard as="section" className="col-span-12 md:col-span-3 flex flex-col justify-between gap-2 p-3.5">
+          <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-400">
+            ACTIONS
+          </div>
+          <div className="grid grid-cols-3 gap-1.5">
+            <button
+              type="button"
+              disabled={!selectedInstance}
+              onClick={() => selectedInstance && onOpenFolder(selectedInstance.id)}
+              className="bento-btn-ghost flex h-[48px] flex-col items-center justify-center gap-1 px-1 text-[9px] font-semibold uppercase tracking-wider disabled:opacity-40 cursor-pointer"
+            >
+              <FolderOpen className="h-3.5 w-3.5 text-zinc-300" />
+              FOLDER
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('console')}
+              className="bento-btn-ghost flex h-[48px] flex-col items-center justify-center gap-1 px-1 text-[9px] font-semibold uppercase tracking-wider cursor-pointer"
+            >
+              <Terminal className="h-3.5 w-3.5 text-zinc-300" />
+              CONSOLE
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('mods')}
+              className="bento-btn-ghost flex h-[48px] flex-col items-center justify-center gap-1 px-1 text-[9px] font-semibold uppercase tracking-wider cursor-pointer"
+            >
+              <Package className="h-3.5 w-3.5 text-zinc-300" />
+              MODS
+            </button>
+          </div>
+        </BentoCard>
+      </div>
     </div>
   );
 }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Search, Loader2, Trash2, Package, Check } from 'lucide-react';
 import { api } from '../lib/tauri';
+import { BentoCard } from '../components/BentoCard';
 import type { InstalledMod, Instance, ModrinthModHit } from '../types/launcher';
 
 interface ModBrowserViewProps {
@@ -119,10 +120,10 @@ export function ModBrowserView({
 
   if (!selectedInstance) {
     return (
-      <div className="flex h-full w-full items-center justify-center p-6">
-        <div className="glass-panel flex h-[220px] w-[360px] items-center justify-center rounded-2xl font-mono-code text-[11px] uppercase tracking-[0.16em] text-zinc-500">
+      <div className="flex h-full w-full items-center justify-center">
+        <BentoCard className="flex h-[180px] w-[320px] items-center justify-center text-[11px] font-semibold uppercase tracking-[0.16em] text-zinc-500">
           NO PROFILE
-        </div>
+        </BentoCard>
       </div>
     );
   }
@@ -181,48 +182,49 @@ export function ModBrowserView({
   };
 
   return (
-    <div className="flex h-full w-full px-0 py-4 lg:py-5">
-      <div className="flex h-full w-full min-w-0 flex-col overflow-hidden">
-        {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] px-5 py-4">
-          <div className="flex items-center gap-3">
-            <h1 className="font-display text-[15px] font-bold uppercase tracking-[0.16em] text-white">
-              MODS
-            </h1>
-            <span className="rounded bg-white/[0.07] px-2 py-0.5 font-mono-code text-[10px] uppercase tracking-wider text-[var(--ll-accent)]">
-              {selectedInstance.mcVersion} • {selectedInstance.loader}
-            </span>
-          </div>
-
-          <div className="flex items-center gap-0.5 rounded-lg border border-white/[0.08] bg-black/40 p-0.5">
-            <button
-              type="button"
-              onClick={() => setSubTab('browse')}
-              className={`rounded-md px-3 py-1 font-mono-code text-[10px] font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
-                subTab === 'browse'
-                  ? 'bg-white/[0.1] text-white'
-                  : 'text-zinc-500 hover:text-zinc-200'
-              }`}
-            >
-              BROWSE
-            </button>
-            <button
-              type="button"
-              onClick={() => setSubTab('installed')}
-              className={`rounded-md px-3 py-1 font-mono-code text-[10px] font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
-                subTab === 'installed'
-                  ? 'bg-white/[0.1] text-white'
-                  : 'text-zinc-500 hover:text-zinc-200'
-              }`}
-            >
-              INSTALLED ({installed.length})
-            </button>
-          </div>
+    <div className="flex h-full w-full flex-col gap-3 overflow-hidden">
+      {/* Header Bento Tile */}
+      <BentoCard className="flex shrink-0 flex-wrap items-center justify-between gap-3 px-5 py-3">
+        <div className="flex items-center gap-2.5">
+          <h1 className="text-[13.5px] font-bold uppercase tracking-[0.16em] text-white">
+            MODS
+          </h1>
+          <span className="bento-pill-accent rounded-[8px] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider tabular-nums">
+            {selectedInstance.mcVersion} · {selectedInstance.loader.toUpperCase()}
+          </span>
         </div>
 
+        <div className="bento-inner flex items-center gap-0.5 p-0.5">
+          <button
+            type="button"
+            onClick={() => setSubTab('browse')}
+            className={`rounded-[9px] px-3 py-1 text-[10px] font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
+              subTab === 'browse'
+                ? 'bg-white/[0.12] text-white'
+                : 'text-zinc-500 hover:text-zinc-200'
+            }`}
+          >
+            BROWSE
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('installed')}
+            className={`rounded-[9px] px-3 py-1 text-[10px] font-semibold uppercase tracking-wider transition-colors cursor-pointer tabular-nums ${
+              subTab === 'installed'
+                ? 'bg-white/[0.12] text-white'
+                : 'text-zinc-500 hover:text-zinc-200'
+            }`}
+          >
+            INSTALLED ({installed.length})
+          </button>
+        </div>
+      </BentoCard>
+
+      {/* Main Content Bento Tile */}
+      <BentoCard className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {subTab === 'browse' ? (
           <>
-            <div className="flex flex-wrap items-center gap-2 border-b border-white/[0.06] px-5 py-3">
+            <div className="flex flex-wrap items-center gap-2 border-b border-white/[0.08] px-4 py-3 shrink-0">
               <div className="relative flex-1 min-w-[180px]">
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
                 <input
@@ -233,8 +235,8 @@ export function ModBrowserView({
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') runSearch();
                   }}
-                  placeholder="SEARCH MODRINTH"
-                  className="glass-input h-8 w-full rounded-lg pl-8 pr-3 font-mono-code text-[11px] tracking-wider"
+                  placeholder="SEARCH"
+                  className="bento-input h-8 w-full pl-8 pr-3 text-[11px] font-medium tracking-wider"
                 />
               </div>
 
@@ -244,10 +246,10 @@ export function ModBrowserView({
                     key={c.id || 'all'}
                     type="button"
                     onClick={() => setCategory(c.id)}
-                    className={`rounded-md border px-2 py-1 font-mono-code text-[9.5px] font-semibold tracking-wider transition-colors cursor-pointer ${
+                    className={`rounded-[8px] border px-2 py-1 text-[9.5px] font-semibold tracking-wider transition-colors cursor-pointer ${
                       category === c.id
-                        ? 'border-[var(--ll-accent)]/50 accent-tint-soft'
-                        : 'border-white/[0.07] text-zinc-500 hover:text-zinc-200'
+                        ? 'bento-pill-accent'
+                        : 'border-white/[0.08] text-zinc-500 hover:text-white'
                     }`}
                   >
                     {c.label}
@@ -258,7 +260,7 @@ export function ModBrowserView({
               <select
                 value={sort}
                 onChange={(e) => setSort(e.target.value)}
-                className="glass-input h-8 rounded-lg px-2.5 font-mono-code text-[10px] uppercase tracking-wider"
+                className="bento-input h-8 px-2.5 text-[10px] font-semibold uppercase tracking-wider"
                 aria-label="Sort"
               >
                 <option value="downloads">POPULAR</option>
@@ -268,14 +270,14 @@ export function ModBrowserView({
               </select>
             </div>
 
-            <div className="flex-1 overflow-y-auto divide-y divide-white/[0.05]">
+            <div className="min-h-0 flex-1 overflow-y-auto divide-y divide-white/[0.05]">
               {searching ? (
-                <div className="flex h-full items-center justify-center gap-2 font-mono-code text-[11px] uppercase tracking-wider text-zinc-500">
-                  <Loader2 className="h-4 w-4 animate-spin text-[var(--ll-accent)]" />
+                <div className="flex h-full items-center justify-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+                  <Loader2 className="h-4 w-4 animate-spin text-white" />
                   LOADING
                 </div>
               ) : results.length === 0 ? (
-                <div className="flex h-full items-center justify-center font-mono-code text-[11px] uppercase tracking-[0.16em] text-zinc-500">
+                <div className="flex h-full items-center justify-center text-[11px] font-semibold uppercase tracking-[0.16em] text-zinc-500">
                   NO RESULTS
                 </div>
               ) : (
@@ -285,50 +287,44 @@ export function ModBrowserView({
                   return (
                     <div
                       key={hit.projectId}
-                      className="flex items-center gap-3.5 px-5 py-2.5 hover:bg-white/[0.03] transition-colors"
+                      className="flex items-center gap-3.5 px-4 py-2.5 hover:bg-white/[0.03] transition-colors"
                     >
                       {hit.iconUrl ? (
                         <img
                           src={hit.iconUrl}
                           alt=""
-                          className="h-8 w-8 shrink-0 rounded-md border border-white/[0.08] bg-black/50 object-cover"
+                          className="h-9 w-9 shrink-0 rounded-[10px] border border-white/[0.10] bg-black/50 object-cover"
                         />
                       ) : (
-                        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-white/[0.08] bg-black/50 text-zinc-500">
+                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] border border-white/[0.10] bg-black/50 text-zinc-500">
                           <Package className="h-4 w-4" />
                         </div>
                       )}
 
                       <div className="min-w-0 flex-1 flex items-center gap-2.5">
-                        <span className="truncate font-display text-[13.5px] font-semibold text-zinc-100">
+                        <span className="truncate text-[13px] font-semibold text-zinc-100">
                           {hit.title}
                         </span>
-                        <span className="hidden sm:inline shrink-0 font-mono-code text-[10px] text-zinc-500">
+                        <span className="hidden sm:inline shrink-0 text-[10px] font-medium text-zinc-500 tabular-nums">
                           {formatDownloads(hit.downloads)}
                         </span>
                       </div>
-
-                      {hit.latestVersion && (
-                        <span className="hidden md:inline shrink-0 rounded bg-white/[0.06] px-2 py-0.5 font-mono-code text-[10px] text-zinc-400 max-w-[140px] truncate">
-                          {hit.latestVersion}
-                        </span>
-                      )}
 
                       <button
                         type="button"
                         disabled={already || installing}
                         onClick={() => handleInstall(hit)}
-                        className={`inline-flex h-7 w-[92px] shrink-0 items-center justify-center gap-1 rounded-md font-mono-code text-[10px] font-bold uppercase tracking-wider transition-colors ${
+                        className={`inline-flex h-7 w-[92px] shrink-0 items-center justify-center gap-1 rounded-[8px] text-[10px] font-bold uppercase tracking-wider transition-colors ${
                           already
-                            ? 'border border-[#10B981]/35 bg-[#10B981]/12 text-[#10B981] cursor-default'
-                            : 'accent-btn disabled:opacity-60 cursor-pointer'
+                            ? 'bento-pill-accent cursor-default'
+                            : 'bento-btn-accent disabled:opacity-60 cursor-pointer'
                         }`}
                       >
                         {installing ? (
                           <Loader2 className="h-3 w-3 animate-spin" />
                         ) : already ? (
                           <>
-                            <Check className="h-3 w-3" />
+                            <Check className="h-3 w-3 text-[#34d399]" />
                             INSTALLED
                           </>
                         ) : (
@@ -342,35 +338,35 @@ export function ModBrowserView({
             </div>
           </>
         ) : (
-          <div className="flex-1 overflow-y-auto divide-y divide-white/[0.05]">
+          <div className="min-h-0 flex-1 overflow-y-auto divide-y divide-white/[0.05]">
             {installed.length === 0 ? (
-              <div className="flex h-full items-center justify-center font-mono-code text-[11px] uppercase tracking-[0.16em] text-zinc-500">
+              <div className="flex h-full items-center justify-center text-[11px] font-semibold uppercase tracking-[0.16em] text-zinc-500">
                 EMPTY
               </div>
             ) : (
               installed.map((mod) => (
                 <div
                   key={mod.fileName}
-                  className="flex items-center justify-between gap-4 px-5 py-2.5 hover:bg-white/[0.03]"
+                  className="flex items-center justify-between gap-4 px-4 py-2.5 hover:bg-white/[0.03]"
                 >
                   <span
-                    className={`min-w-0 flex-1 truncate font-mono-code text-[12px] ${
+                    className={`min-w-0 flex-1 truncate text-[12px] font-medium ${
                       mod.enabled ? 'text-zinc-100' : 'text-zinc-600 line-through'
                     }`}
                   >
-                    {mod.fileName}
+                    {mod.displayName || mod.fileName}
                   </span>
-                  <span className="shrink-0 font-mono-code text-[10.5px] text-zinc-500">
+                  <span className="shrink-0 text-[10.5px] text-zinc-500 tabular-nums">
                     {formatBytes(mod.sizeBytes)}
                   </span>
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() => handleToggleMod(mod)}
-                      className={`h-7 w-12 rounded-md border font-mono-code text-[10px] font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
+                      className={`h-7 w-12 rounded-[8px] border text-[10px] font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
                         mod.enabled
-                          ? 'border-[#10B981]/40 bg-[#10B981]/12 text-[#10B981]'
-                          : 'border-white/[0.08] text-zinc-500 hover:text-zinc-200'
+                          ? 'bento-pill-accent'
+                          : 'border-white/[0.09] text-zinc-500 hover:text-white'
                       }`}
                     >
                       {mod.enabled ? 'ON' : 'OFF'}
@@ -378,7 +374,7 @@ export function ModBrowserView({
                     <button
                       type="button"
                       onClick={() => handleDeleteMod(mod)}
-                      className="flex h-7 w-7 items-center justify-center rounded-md border border-white/[0.08] text-zinc-500 hover:border-[#EF4444]/40 hover:text-[#EF4444] cursor-pointer"
+                      className="bento-btn-ghost flex h-7 w-7 items-center justify-center text-zinc-500 hover:border-[#f87171]/40 hover:text-[#f87171] cursor-pointer"
                       aria-label="Remove mod"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
@@ -389,7 +385,7 @@ export function ModBrowserView({
             )}
           </div>
         )}
-      </div>
+      </BentoCard>
     </div>
   );
 }

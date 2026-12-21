@@ -10,7 +10,7 @@ import {
   Check,
   LogIn,
 } from 'lucide-react';
-import { LoserLogo } from './LoserLogo';
+import { BentoCard } from './BentoCard';
 import type { Account, LaunchState, NavTab } from '../types/launcher';
 
 interface SidebarProps {
@@ -44,7 +44,7 @@ export function PlayerAvatar({ username, size = 32 }: { username: string; size?:
     return (
       <div
         style={{ width: size, height: size }}
-        className="flex shrink-0 items-center justify-center rounded-lg bg-white/[0.06] text-zinc-400 border border-white/[0.1]"
+        className="flex shrink-0 items-center justify-center rounded-[10px] border border-white/[0.12] bg-white/[0.05] text-zinc-400"
       >
         <User className="h-4 w-4" />
       </div>
@@ -59,7 +59,7 @@ export function PlayerAvatar({ username, size = 32 }: { username: string; size?:
       height={size}
       style={{ width: size, height: size, imageRendering: 'pixelated' }}
       onError={() => setFailed(true)}
-      className="shrink-0 rounded-lg border border-white/[0.12] bg-zinc-900 object-cover"
+      className="shrink-0 rounded-[10px] border border-white/[0.14] bg-zinc-900 object-cover"
     />
   );
 }
@@ -68,10 +68,15 @@ export function AccountBadge({ accountType }: { accountType: Account['accountTyp
   const online = accountType === 'Microsoft';
   return (
     <span
-      className={`inline-flex items-center rounded px-1.5 py-[1px] font-mono-code text-[9.5px] font-medium uppercase tracking-wider leading-tight ${
-        online ? 'bg-[#10B981]/15 text-[#10B981]' : 'bg-white/[0.07] text-zinc-400'
+      className={`inline-flex items-center gap-1.5 rounded-[6px] px-1.5 py-[1px] text-[9.5px] font-semibold uppercase tracking-wider leading-tight ${
+        online ? 'bg-white/[0.1] text-white' : 'bg-white/[0.04] text-zinc-400'
       }`}
     >
+      <span
+        className={`h-1.5 w-1.5 rounded-full ${
+          online ? 'bg-[#34d399]' : 'border border-zinc-500 bg-transparent'
+        }`}
+      />
       {online ? 'ONLINE' : 'OFFLINE'}
     </span>
   );
@@ -104,25 +109,13 @@ export function Sidebar({
   const isOnline = activeAccount?.accountType === 'Microsoft';
 
   return (
-    <aside className="ll-rail relative z-30 flex h-full w-[64px] shrink-0 flex-col items-center">
-      {/* Top geometric L logo mark */}
-      <div
-        data-tauri-drag-region
-        className="flex h-14 w-full shrink-0 items-center justify-center"
-      >
-        <button
-          type="button"
-          onClick={() => onSelectTab('home')}
-          className="flex h-9 w-9 items-center justify-center rounded-lg bg-white/[0.04] border border-white/[0.1] hover:border-[var(--ll-accent)]/60 transition-colors cursor-pointer"
-          aria-label="Loser Launcher"
-        >
-          <LoserLogo className="h-5 w-5" />
-        </button>
-      </div>
-
-      {/* Middle 6 icon-only nav items */}
+    <BentoCard
+      as="aside"
+      className="relative z-30 flex h-full w-[64px] shrink-0 flex-col items-center justify-between py-3"
+    >
+      {/* 6 monochrome navigation icons */}
       <nav
-        className="flex flex-1 flex-col items-center justify-center gap-1 w-full"
+        className="flex flex-1 flex-col items-center justify-center gap-1.5 w-full"
         aria-label="Primary navigation"
       >
         {NAV_ITEMS.map((item) => {
@@ -131,9 +124,9 @@ export function Sidebar({
           return (
             <div key={item.id} className="group relative flex w-full items-center justify-center">
               <span
-                className={`absolute left-0 top-1/2 -translate-y-1/2 h-5 w-[3px] rounded-r-full transition-all duration-150 ${
+                className={`absolute left-0 top-1/2 -translate-y-1/2 h-5 w-[2.5px] rounded-r-full transition-all duration-150 ${
                   active
-                    ? 'bg-[var(--ll-accent)] opacity-100 shadow-[0_0_10px_rgba(var(--ll-accent-rgb),0.7)]'
+                    ? 'bg-white opacity-100 shadow-[0_0_10px_rgba(255,255,255,0.55)]'
                     : 'bg-transparent opacity-0'
                 }`}
               />
@@ -141,23 +134,23 @@ export function Sidebar({
                 id={`nav-${item.id}`}
                 type="button"
                 onClick={() => onSelectTab(item.id)}
-                className={`relative flex h-9 w-9 items-center justify-center rounded-lg border transition-colors cursor-pointer ${
+                className={`relative flex h-10 w-10 items-center justify-center rounded-[10px] border transition-colors cursor-pointer ${
                   active
-                    ? 'border-[var(--ll-accent)]/30 bg-white/[0.1] text-[var(--ll-accent)] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]'
-                    : 'border-transparent text-zinc-500 hover:bg-white/[0.05] hover:text-zinc-100'
+                    ? 'border-white/30 bg-white/[0.1] text-white'
+                    : 'border-transparent text-zinc-500 hover:bg-white/[0.06] hover:text-white'
                 }`}
                 aria-label={item.label}
               >
-                <Icon className="h-[17px] w-[17px]" strokeWidth={active ? 2.2 : 1.8} />
+                <Icon className="h-[17px] w-[17px]" strokeWidth={active ? 2.1 : 1.75} />
                 {item.id === 'console' && errorCount > 0 && (
-                  <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[#EF4444]" />
+                  <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[#f87171]" />
                 )}
                 {item.id === 'home' && launchState.state === 'Running' && (
-                  <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[#10B981]" />
+                  <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[#34d399] animate-pulse" />
                 )}
               </button>
 
-              <div className="glass-popover pointer-events-none absolute left-[62px] z-50 whitespace-nowrap rounded-md px-2.5 py-1 font-mono-code text-[10px] font-semibold tracking-[0.12em] text-zinc-100 opacity-0 translate-x-[-4px] group-hover:opacity-100 group-hover:translate-x-0 transition-all duration-150">
+              <div className="bento-popover pointer-events-none absolute left-[68px] z-50 whitespace-nowrap rounded-[8px] px-2.5 py-1 text-[10px] font-semibold tracking-[0.12em] text-zinc-100 opacity-0 -translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 transition-all duration-150">
                 {item.label}
               </div>
             </div>
@@ -165,17 +158,17 @@ export function Sidebar({
         })}
       </nav>
 
-      {/* Bottom compact avatar switcher */}
-      <div className="flex w-full shrink-0 flex-col items-center pb-3">
+      {/* Bottom compact player head avatar switcher */}
+      <div className="flex w-full shrink-0 flex-col items-center pt-2">
         <div className="relative flex items-center justify-center" ref={popoverRef}>
           {popoverOpen && (
-            <div className="glass-popover absolute bottom-0 left-[56px] z-50 w-[236px] rounded-xl p-2">
-              <div className="px-2 py-1 font-mono-code text-[9.5px] font-semibold uppercase tracking-[0.14em] text-zinc-500">
+            <div className="bento-popover absolute bottom-0 left-[60px] z-50 w-[236px] p-2">
+              <div className="px-2 py-1 text-[9.5px] font-semibold uppercase tracking-[0.14em] text-zinc-500">
                 ACCOUNTS
               </div>
               <div className="max-h-[190px] overflow-y-auto space-y-0.5 mt-0.5">
                 {accounts.length === 0 ? (
-                  <div className="px-2 py-2.5 text-[11.5px] text-zinc-500">NONE</div>
+                  <div className="px-2 py-2.5 text-[11px] text-zinc-500">NONE</div>
                 ) : (
                   accounts.map((acc) => (
                     <button
@@ -185,9 +178,9 @@ export function Sidebar({
                         onSwitchAccount(acc.id);
                         setPopoverOpen(false);
                       }}
-                      className={`flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors cursor-pointer ${
+                      className={`flex w-full items-center gap-2.5 rounded-[10px] px-2 py-1.5 text-left transition-colors cursor-pointer ${
                         acc.isActive
-                          ? 'bg-white/[0.08] text-white'
+                          ? 'bg-white/[0.1] text-white'
                           : 'text-zinc-300 hover:bg-white/[0.05]'
                       }`}
                     >
@@ -200,15 +193,13 @@ export function Sidebar({
                           <AccountBadge accountType={acc.accountType} />
                         </div>
                       </div>
-                      {acc.isActive && (
-                        <Check className="h-3.5 w-3.5 shrink-0 text-[var(--ll-accent)]" />
-                      )}
+                      {acc.isActive && <Check className="h-3.5 w-3.5 shrink-0 text-white" />}
                     </button>
                   ))
                 )}
               </div>
 
-              <div className="mt-1.5 border-t border-white/[0.08] pt-1.5 space-y-0.5">
+              <div className="mt-1.5 border-t border-white/[0.09] pt-1.5 space-y-0.5">
                 <button
                   id="popover-ms-login-btn"
                   type="button"
@@ -216,10 +207,10 @@ export function Sidebar({
                     setPopoverOpen(false);
                     onOpenMsLogin();
                   }}
-                  className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-[11.5px] font-semibold uppercase tracking-[0.06em] text-[var(--ll-accent)] hover:bg-white/[0.06] transition-colors cursor-pointer"
+                  className="flex w-full items-center gap-2 rounded-[10px] px-2 py-1.5 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-white hover:bg-white/[0.08] transition-colors cursor-pointer"
                 >
                   <LogIn className="h-3.5 w-3.5" />
-                  + MICROSOFT
+                  MICROSOFT
                 </button>
                 <button
                   type="button"
@@ -227,7 +218,7 @@ export function Sidebar({
                     setPopoverOpen(false);
                     onSelectTab('settings');
                   }}
-                  className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-[11.5px] uppercase tracking-[0.06em] text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-100 transition-colors cursor-pointer"
+                  className="flex w-full items-center gap-2 rounded-[10px] px-2 py-1.5 text-[10.5px] uppercase tracking-[0.08em] text-zinc-400 hover:bg-white/[0.06] hover:text-white transition-colors cursor-pointer"
                 >
                   <Settings className="h-3.5 w-3.5" />
                   SETTINGS
@@ -240,7 +231,7 @@ export function Sidebar({
             id="sidebar-account-btn"
             type="button"
             onClick={() => setPopoverOpen((v) => !v)}
-            className="relative rounded-lg focus:outline-none hover:ring-2 hover:ring-[var(--ll-accent)]/60 transition-all cursor-pointer"
+            className="relative rounded-[10px] focus:outline-none hover:ring-2 hover:ring-white/35 transition-all cursor-pointer"
             aria-expanded={popoverOpen}
             aria-label="Account switcher"
             title={
@@ -251,13 +242,13 @@ export function Sidebar({
           >
             <PlayerAvatar username={activeAccount?.username ?? ''} size={36} />
             <span
-              className={`absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-[#0A0A0D] ${
-                isOnline ? 'bg-[#10B981]' : 'bg-zinc-500'
+              className={`absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-[#0e0e10] ${
+                isOnline ? 'bg-[#34d399]' : 'border border-zinc-400 bg-[#0e0e10]'
               }`}
             />
           </button>
         </div>
       </div>
-    </aside>
+    </BentoCard>
   );
 }
