@@ -45,7 +45,7 @@ pub fn parse_java_major_version(version_output: &str) -> Option<(u32, String)> {
     None
 }
 
-fn inspect_java_binary(bin: &Path, is_managed: bool) -> Option<JavaInstallation> {
+pub fn inspect_java_binary(bin: &Path, is_managed: bool) -> Option<JavaInstallation> {
     if !bin.exists() || !bin.is_file() {
         return None;
     }
