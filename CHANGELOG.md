@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [1.0.0-beta.2] - 2026-12-21
+
+### Security
+
+- Configure strict Content Security Policy (with `frame-ancestors 'none'`) in `tauri.conf.json`.
+- Replace raw OS command spawning (`rundll32`/`explorer`/`open`/`xdg-open`) with `tauri-plugin-opener`, strict URL parsing, instance directory canonicalization, and Java executable validation.
+- Upgrade `zip` crate from `2.6.1` to `9.10.0`.
+
 ### Removed
 
 - Prune Bedrock UWP launcher, Discord RPC, 3D Skin Wardrobe (`skinview3d`), Screenshot Gallery, Resource/Shader drag-and-drop, Auto-Updater, Server Status/Quick-Play pingers, Forge/NeoForge stubs, multi-theme/pixel CSS overrides, and first-run setup screen.
@@ -38,7 +46,8 @@
 - Add Fabric and Ornithe profiles, Bedrock switching, skins, screenshots, and Discord presence.
 - Add themes, UI modes, server quick-join, and release workflows.
 
-[Unreleased]: https://github.com/NaiiJea/Loser-Launcher/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/NaiiJea/Loser-Launcher/compare/v1.0.0-beta.2...HEAD
+[1.0.0-beta.2]: https://github.com/NaiiJea/Loser-Launcher/compare/v1.0.0-beta.1...v1.0.0-beta.2
 [0.2.2]: https://github.com/NaiiJea/Loser-Launcher/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/NaiiJea/Loser-Launcher/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/NaiiJea/Loser-Launcher/compare/v0.1.0...v0.2.0
