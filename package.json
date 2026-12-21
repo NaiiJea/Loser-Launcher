@@ -2,6 +2,7 @@
   "name": "loser-launcher",
   "private": true,
   "version": "1.0.0-beta.2",
+  "license": "MPL-2.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
