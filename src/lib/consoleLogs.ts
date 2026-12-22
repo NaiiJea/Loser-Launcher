@@ -1,6 +1,47 @@
-import type { ConsoleLogEvent } from '../types/launcher';
+import type { ConsoleLogEvent, LogLevel } from '../types/launcher';
 
 const REDACTED = '[REDACTED]';
+
+export const MAX_CONSOLE_BUFFER_LINES = 2000;
+export type ConsoleFilterLevel = 'ALL' | LogLevel;
+
+export function capConsoleLogs(
+  logs: ConsoleLogEvent[],
+  maxLines = MAX_CONSOLE_BUFFER_LINES
+): ConsoleLogEvent[] {
+  return logs.length > maxLines ? logs.slice(logs.length - maxLines) : logs;
+}
+
+export function filterConsoleLogs(
+  logs: ConsoleLogEvent[],
+  level: ConsoleFilterLevel,
+  search: string
+): ConsoleLogEvent[] {
+  const capped = capConsoleLogs(logs);
+  const q = search.trim().toLowerCase();
+  return capped.filter((entry) => {
+    if (level !== 'ALL' && entry.level !== level) return false;
+    if (q && !entry.line.toLowerCase().includes(q)) return false;
+    return true;
+  });
+}
+
+export function countConsoleLogsByLevel(
+  logs: ConsoleLogEvent[]
+): Record<ConsoleFilterLevel, number> {
+  const capped = capConsoleLogs(logs);
+  const counts: Record<ConsoleFilterLevel, number> = {
+    ALL: capped.length,
+    INFO: 0,
+    WARN: 0,
+    ERROR: 0,
+    DEBUG: 0,
+  };
+  for (const entry of capped) {
+    counts[entry.level] += 1;
+  }
+  return counts;
+}
 
 /**
  * Redacts sensitive tokens, Bearer headers, JWTs, and OS user profile paths
@@ -11,7 +52,7 @@ export function redactConsoleLine(line: string): string {
 
   // --accessToken <val> / --accessToken=<val> and --session <val> / --session=<val>
   out = out.replace(
-    /(--(?:accessToken|session)(?:=|\s+))(?!\[REDACTED\])([^\s"',]+)/g,
+    /(--(?:accessToken|session)(?:=|\s+)["']?)(?!\[REDACTED\])([^\s"',;}\])]+)/g,
     `$1${REDACTED}`
   );
 
@@ -33,9 +74,28 @@ export function redactConsoleLine(line: string): string {
     REDACTED
   );
 
-  // Sensitive OS user home paths (Windows backslash & forward slash, macOS, Linux)
+  // Sensitive OS user home paths (Windows backslash & forward slash, including spaces in usernames)
+  out = out.replace(
+    /([A-Za-z]:\\Users\\)(?!\[REDACTED\])([^\\/:*?"'<>|,;)\]}\r\n\t\s](?:[^\\/:*?"'<>|,;)\]}\r\n\t]*[^\\/:*?"'<>|,;)\]}\r\n\t\s])?)(?=\\)/gi,
+    `$1${REDACTED}`
+  );
+  out = out.replace(
+    /((["'])[A-Za-z]:\\Users\\)(?!\[REDACTED\])([^\\/:*?"'<>|,;)\]}\r\n\t\s](?:[^\\/:*?"'<>|,;)\]}\r\n\t]*[^\\/:*?"'<>|,;)\]}\r\n\t\s])?)(?=\2)/gi,
+    `$1${REDACTED}`
+  );
   out = out.replace(/([A-Za-z]:\\Users\\)(?!\[REDACTED\])([^\\\s"',;:)\]}]+)/gi, `$1${REDACTED}`);
+
+  out = out.replace(
+    /([A-Za-z]:\/Users\/)(?!\[REDACTED\])([^\\/:*?"'<>|,;)\]}\r\n\t\s](?:[^\\/:*?"'<>|,;)\]}\r\n\t]*[^\\/:*?"'<>|,;)\]}\r\n\t\s])?)(?=\/)/gi,
+    `$1${REDACTED}`
+  );
+  out = out.replace(
+    /((["'])[A-Za-z]:\/Users\/)(?!\[REDACTED\])([^\\/:*?"'<>|,;)\]}\r\n\t\s](?:[^\\/:*?"'<>|,;)\]}\r\n\t]*[^\\/:*?"'<>|,;)\]}\r\n\t\s])?)(?=\2)/gi,
+    `$1${REDACTED}`
+  );
   out = out.replace(/([A-Za-z]:\/Users\/)(?!\[REDACTED\])([^/\s"',;:)\]}]+)/gi, `$1${REDACTED}`);
+
+  // macOS and Linux home directories
   out = out.replace(/(\/Users\/)(?!\[REDACTED\])([^/\s"',;:)\]}]+)/g, `$1${REDACTED}`);
   out = out.replace(/(\/home\/)(?!\[REDACTED\])([^/\s"',;:)\]}]+)/g, `$1${REDACTED}`);
 
