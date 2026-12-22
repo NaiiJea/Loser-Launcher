@@ -3,7 +3,11 @@
   "release-type": "node",
   "prerelease": true,
   "prerelease-type": "beta",
+  "versioning": "prerelease",
   "include-component-in-tag": false,
+  "packages": {
+    ".": {}
+  },
   "extra-files": [
     {
       "type": "json",
