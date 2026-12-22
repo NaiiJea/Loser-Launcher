@@ -60,7 +60,13 @@ fn redact_flag_values(input: &str, flag: &str) -> String {
             }
             ws_len
         };
-        let val_start = after_flag + val_offset;
+        let mut val_start = after_flag + val_offset;
+        if val_start >= out.len() {
+            break;
+        }
+        if out[val_start..].starts_with('"') || out[val_start..].starts_with('\'') {
+            val_start += 1;
+        }
         if val_start >= out.len() {
             break;
         }
@@ -259,7 +265,19 @@ fn redact_jwt_tokens(input: &str) -> String {
     out
 }
 
-fn redact_path_segment_after(input: &str, prefix: &str, case_insensitive: bool) -> String {
+fn is_forbidden_windows_user_char(c: char) -> bool {
+    matches!(
+        c,
+        '\\' | '/' | ':' | '*' | '?' | '"' | '\'' | '<' | '>' | '|' | ',' | ';' | ')' | ']' | '}' | '\r' | '\n' | '\t'
+    )
+}
+
+fn redact_path_segment_after(
+    input: &str,
+    prefix: &str,
+    case_insensitive: bool,
+    allow_spaces_before_sep: Option<char>,
+) -> String {
     let mut out = input.to_string();
     let mut search_from = 0usize;
     loop {
@@ -283,12 +301,70 @@ fn redact_path_segment_after(input: &str, prefix: &str, case_insensitive: bool) 
             search_from = val_start + "[REDACTED]".len();
             continue;
         }
-        let val_len = val_rest
-            .find(|c: char| {
-                c.is_whitespace()
-                    || matches!(c, '/' | '\\' | '"' | '\'' | ',' | ';' | ':' | ')' | ']' | '}')
+
+        let val_len = if let Some(sep) = allow_spaces_before_sep {
+            let sep_match = val_rest.find(sep).and_then(|sep_idx| {
+                let candidate = &val_rest[..sep_idx];
+                if !candidate.is_empty()
+                    && candidate.len() <= 128
+                    && !candidate.starts_with(char::is_whitespace)
+                    && !candidate.ends_with(char::is_whitespace)
+                    && !candidate.chars().any(is_forbidden_windows_user_char)
+                {
+                    Some(sep_idx)
+                } else {
+                    None
+                }
+            });
+
+            let quoted_match = if sep_match.is_none() && prefix_start >= 2 {
+                let bytes = out.as_bytes();
+                let drive = bytes[prefix_start - 1];
+                let quote = bytes[prefix_start - 2] as char;
+                if drive.is_ascii_alphabetic() && (quote == '"' || quote == '\'') {
+                    val_rest.find(quote).and_then(|q_idx| {
+                        let candidate = &val_rest[..q_idx];
+                        if !candidate.is_empty()
+                            && candidate.len() <= 128
+                            && !candidate.starts_with(char::is_whitespace)
+                            && !candidate.ends_with(char::is_whitespace)
+                            && !candidate.chars().any(is_forbidden_windows_user_char)
+                        {
+                            Some(q_idx)
+                        } else {
+                            None
+                        }
+                    })
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+
+            sep_match.or(quoted_match).unwrap_or_else(|| {
+                val_rest
+                    .find(|c: char| {
+                        c.is_whitespace()
+                            || matches!(
+                                c,
+                                '/' | '\\' | '"' | '\'' | ',' | ';' | ':' | ')' | ']' | '}'
+                            )
+                    })
+                    .unwrap_or(val_rest.len())
             })
-            .unwrap_or(val_rest.len());
+        } else {
+            val_rest
+                .find(|c: char| {
+                    c.is_whitespace()
+                        || matches!(
+                            c,
+                            '/' | '\\' | '"' | '\'' | ',' | ';' | ':' | ')' | ']' | '}'
+                        )
+                })
+                .unwrap_or(val_rest.len())
+        };
+
         if val_len > 0 {
             out.replace_range(val_start..val_start + val_len, "[REDACTED]");
             search_from = val_start + "[REDACTED]".len();
@@ -302,11 +378,11 @@ fn redact_path_segment_after(input: &str, prefix: &str, case_insensitive: bool) 
 fn redact_sensitive_paths(input: &str) -> String {
     let mut out = input.to_string();
     // Windows user profile paths: C:\Users\<name>\... and C:/Users/<name>/...
-    out = redact_path_segment_after(&out, ":\\Users\\", true);
-    out = redact_path_segment_after(&out, ":/Users/", true);
+    out = redact_path_segment_after(&out, ":\\Users\\", true, Some('\\'));
+    out = redact_path_segment_after(&out, ":/Users/", true, Some('/'));
     // macOS and Linux home directories
-    out = redact_path_segment_after(&out, "/Users/", false);
-    out = redact_path_segment_after(&out, "/home/", false);
+    out = redact_path_segment_after(&out, "/Users/", false, None);
+    out = redact_path_segment_after(&out, "/home/", false, None);
     out
 }
 
