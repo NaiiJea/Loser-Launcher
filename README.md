@@ -6,9 +6,9 @@
 
 A lightweight, open-source desktop launcher for Minecraft: Java Edition.
 
-[![Release](https://img.shields.io/badge/release-v1.0.0--beta.2-18181b?style=flat-square)](https://github.com/NaiiJea/Loser-Launcher/releases/tag/v1.0.0-beta.2)
+[![Release](https://img.shields.io/github/v/release/NaiiJea/Loser-Launcher?include_prereleases&style=flat-square&color=18181b)](https://github.com/NaiiJea/Loser-Launcher/releases)
 [![License](https://img.shields.io/badge/license-MPL--2.0-18181b?style=flat-square)](LICENSE)
-[![Platform](https://img.shields.io/badge/platform-Windows%20x64-18181b?style=flat-square)](https://github.com/NaiiJea/Loser-Launcher/releases)
+[![Platform](https://img.shields.io/badge/platform-Windows%20x64%20%7C%20Linux-18181b?style=flat-square)](https://github.com/NaiiJea/Loser-Launcher/releases)
 [![Tauri v2](https://img.shields.io/badge/Tauri-v2-24C8D8?style=flat-square&logo=tauri&logoColor=white)](https://tauri.app/)
 
 </div>
@@ -20,14 +20,17 @@ A lightweight, open-source desktop launcher for Minecraft: Java Edition.
 - **Vanilla, Fabric & Ornithe profiles** — Create and manage isolated instances with per-instance memory, JVM flags, and loader versions.
 - **4 Signature Packs** — One-click setup for curated packs (`Loser PvP 1.8.9`, `Loser Modern PvP`, `Loser SMP+`, and `Loser Lite`).
 - **Modrinth browser** — Search, install, toggle, and remove mods directly inside any instance.
-- **Eclipse Temurin runtime manager** — Detect installed Java runtimes or download managed Temurin JREs (Java 8, 17, 21, 25).
+- **Eclipse Temurin runtime manager & selector** — Detect installed Java runtimes, download managed Temurin JREs (Java 8, 17, 21, 25), or pick a custom `java`/`javaw` executable per instance or globally.
 - **Live console** — Stream launcher and game logs in real time with automatic token and `Bearer` redaction.
 - **Microsoft OAuth device-code sign-in** — Sign in via the standard browser device-code flow without entering or storing your password in the app.
 - **`Ctrl+K` command palette** — Quickly jump between views, instances, and launcher actions.
 
 ## Installation
 
-Download the latest Windows installer from [GitHub Releases](https://github.com/NaiiJea/Loser-Launcher/releases).
+Download the latest release from [GitHub Releases](https://github.com/NaiiJea/Loser-Launcher/releases):
+
+- **Windows (x64):** Run `LoserLauncherSetup.exe` (bootstrapper) or the NSIS installer.
+- **Linux:** Download the `.AppImage` or `.deb` package.
 
 > **Windows SmartScreen note:** Release builds are currently unsigned open-source binaries, so Windows SmartScreen may show a "Windows protected your PC" prompt on first run. If you downloaded the installer from the official GitHub Releases page, click **More info → Run anyway** to continue. You can also inspect the source or build it yourself below.
 
@@ -35,22 +38,30 @@ Download the latest Windows installer from [GitHub Releases](https://github.com/
 
 ### Prerequisites
 
-- [Node.js](https://nodejs.org/) (LTS) and npm
+- [Node.js](https://nodejs.org/) 22 and npm
 - [Rust](https://www.rust-lang.org/tools/install)
 - [Tauri v2 prerequisites](https://tauri.app/start/prerequisites/) for your OS
 
 ### Commands
 
 ```bash
-git clone https://github.com/NaiiJea/Loser-Launcher.git
+git clone [https://github.com/NaiiJea/Loser-Launcher.git](https://github.com/NaiiJea/Loser-Launcher.git)
 cd Loser-Launcher
-npm install
+npm ci
 npm run tauri dev
 ```
 
 For a production build:
 
 ```bash
+npm run tauri build
+```
+
+To build the standalone Windows bootstrapper (`LoserLauncherSetup.exe`):
+
+```bash
+cd installer
+npm ci
 npm run tauri build
 ```
 
