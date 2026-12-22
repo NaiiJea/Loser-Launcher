@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
 #[cfg(windows)]
@@ -43,6 +43,103 @@ pub fn default_install_dir() -> Result<PathBuf, InstallerError> {
     Err(InstallerError::InvalidPath(
         "Could not resolve %LocalAppData% directory".to_string(),
     ))
+}
+
+/// Validates that `install_dir` is not a filesystem root or a shared user/system directory.
+pub fn validate_install_dir(install_dir: &Path) -> Result<(), InstallerError> {
+    let raw = install_dir.to_string_lossy();
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(InstallerError::InvalidPath(
+            "Install directory cannot be empty".to_string(),
+        ));
+    }
+
+    let has_normal_component = install_dir
+        .components()
+        .any(|c| matches!(c, Component::Normal(_)));
+    if install_dir.parent().is_none() || !has_normal_component {
+        return Err(InstallerError::InvalidPath(format!(
+            "Cannot install directly into a root directory ('{}'). Please choose a dedicated subfolder such as '{}\\{APP_DISPLAY_NAME}'.",
+            trimmed,
+            trimmed.trim_end_matches(['\\', '/'])
+        )));
+    }
+
+    let norm_target = normalize_path_for_compare(install_dir);
+    let mut forbidden: Vec<PathBuf> = Vec::new();
+
+    if let Ok(user_profile) = std::env::var("USERPROFILE") {
+        if !user_profile.trim().is_empty() {
+            let base = PathBuf::from(user_profile.trim());
+            for sub in ["Desktop", "Downloads", "Documents", "Pictures", "Videos", "Music"] {
+                forbidden.push(base.join(sub));
+            }
+            forbidden.push(base);
+        }
+    }
+
+    if let Ok(one_drive) = std::env::var("OneDrive") {
+        if !one_drive.trim().is_empty() {
+            let base = PathBuf::from(one_drive.trim());
+            for sub in ["Desktop", "Documents", "Pictures"] {
+                forbidden.push(base.join(sub));
+            }
+            forbidden.push(base);
+        }
+    }
+
+    if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
+        if !local_app_data.trim().is_empty() {
+            let base = PathBuf::from(local_app_data.trim());
+            forbidden.push(base.join("Programs"));
+            forbidden.push(base);
+        }
+    }
+
+    for var in [
+        "APPDATA",
+        "PROGRAMFILES",
+        "PROGRAMFILES(X86)",
+        "PROGRAMDATA",
+        "WINDIR",
+        "SYSTEMROOT",
+        "PUBLIC",
+    ] {
+        if let Ok(val) = std::env::var(var) {
+            if !val.trim().is_empty() {
+                forbidden.push(PathBuf::from(val.trim()));
+            }
+        }
+    }
+
+    for blocked in forbidden {
+        if norm_target == normalize_path_for_compare(&blocked) {
+            let suggested = format!(
+                "{}\\{APP_DISPLAY_NAME}",
+                trimmed.trim_end_matches(['\\', '/'])
+            );
+            return Err(InstallerError::InvalidPath(format!(
+                "Cannot install directly into shared directory '{}'. Please use a dedicated subfolder such as '{suggested}'.",
+                trimmed
+            )));
+        }
+    }
+
+    Ok(())
+}
+
+fn normalize_path_for_compare(path: &Path) -> String {
+    path.to_string_lossy()
+        .trim()
+        .replace('/', "\\")
+        .trim_end_matches('\\')
+        .to_ascii_lowercase()
+}
+
+/// Returns true when an NSIS-generated `uninstall.exe` is present in `install_dir`.
+pub fn has_nsis_uninstaller(install_dir: &Path) -> bool {
+    install_dir.join("uninstall.exe").is_file()
 }
 
 /// Checks whether Loser Launcher is already installed in `install_dir`.
@@ -291,12 +388,16 @@ fn ps_single_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "''"))
 }
 
-/// Writes the current-user Uninstall entry in HKCU.
+/// Writes the current-user Uninstall entry in HKCU (skipped when NSIS manages uninstall).
 pub fn register_uninstall_entry(
     install_dir: &Path,
     exe_path: &Path,
     version: &str,
 ) -> Result<(), InstallerError> {
+    if has_nsis_uninstaller(install_dir) {
+        return Ok(());
+    }
+
     #[cfg(windows)]
     {
         use winreg::enums::HKEY_CURRENT_USER;
@@ -311,17 +412,11 @@ pub fn register_uninstall_entry(
         let install_dir_str = install_dir.to_string_lossy().to_string();
         let exe_path_str = exe_path.to_string_lossy().to_string();
 
-        // Prefer NSIS-generated uninstaller if present; otherwise provide a clean self-contained removal command.
-        let nsis_uninstaller = install_dir.join("uninstall.exe");
-        let uninstall_string = if nsis_uninstaller.is_file() {
-            format!("\"{}\"", nsis_uninstaller.to_string_lossy())
-        } else {
-            let escaped_dir = ps_single_quote(&install_dir_str);
-            let escaped_key = ps_single_quote(&format!("HKCU:\\{UNINSTALL_REG_SUBKEY}"));
-            format!(
-                "powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \"Remove-Item -LiteralPath {escaped_dir} -Recurse -Force -ErrorAction SilentlyContinue; Remove-Item -LiteralPath (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Loser Launcher.lnk') -Force -ErrorAction SilentlyContinue; Remove-Item -LiteralPath (Join-Path $env:APPDATA 'Microsoft\\Windows\\Start Menu\\Programs\\Loser Launcher') -Recurse -Force -ErrorAction SilentlyContinue; Remove-Item -Path {escaped_key} -Force -ErrorAction SilentlyContinue\""
-            )
-        };
+        let escaped_dir = ps_single_quote(&install_dir_str);
+        let escaped_key = ps_single_quote(&format!("HKCU:\\{UNINSTALL_REG_SUBKEY}"));
+        let uninstall_string = format!(
+            "powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \"$ErrorActionPreference = 'Stop'; try {{ $dir = {escaped_dir}; $running = Get-Process -ErrorAction SilentlyContinue | Where-Object {{ $_.Path -and $_.Path.StartsWith($dir, [System.StringComparison]::OrdinalIgnoreCase) }}; if ($running) {{ throw 'Loser Launcher is currently running. Please close it and try uninstalling again.' }}; if (Test-Path -LiteralPath $dir) {{ Remove-Item -LiteralPath $dir -Recurse -Force }}; if (Test-Path -LiteralPath $dir) {{ throw 'Failed to remove all installation files. Please close any open files in the install folder and try again.' }}; $desktopLnk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Loser Launcher.lnk'; if (Test-Path -LiteralPath $desktopLnk) {{ Remove-Item -LiteralPath $desktopLnk -Force -ErrorAction SilentlyContinue }}; $startDir = Join-Path $env:APPDATA 'Microsoft\\Windows\\Start Menu\\Programs\\Loser Launcher'; if (Test-Path -LiteralPath $startDir) {{ Remove-Item -LiteralPath $startDir -Recurse -Force -ErrorAction SilentlyContinue }}; Remove-Item -LiteralPath {escaped_key} -Force }} catch {{ $ws = New-Object -ComObject WScript.Shell; $ws.Popup($_.Exception.Message, 0, 'Loser Launcher Uninstall', 16) | Out-Null; exit 1 }}\""
+        );
 
         key.set_value("DisplayName", &APP_DISPLAY_NAME)
             .map_err(|e| InstallerError::Registry(e.to_string()))?;
