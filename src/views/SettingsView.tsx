@@ -8,7 +8,7 @@ import {
   Save,
   Trash2,
 } from 'lucide-react';
-import { api } from '../lib/tauri';
+import { api, formatError } from '../lib/tauri';
 import { BentoCard } from '../components/BentoCard';
 import { JavaRuntimeSelector } from '../components/JavaRuntimeSelector';
 import { AccountBadge, PlayerAvatar } from '../components/Sidebar';
@@ -73,8 +73,29 @@ export function SettingsView({
   const [rpcUpdating, setRpcUpdating] = useState(false);
 
   useEffect(() => {
-    setDraft(settings);
-  }, [settings]);
+    setDraft((prev) => ({
+      ...prev,
+      defaultRamMinMb: settings.defaultRamMinMb,
+      defaultRamMaxMb: settings.defaultRamMaxMb,
+      defaultJvmArgs: settings.defaultJvmArgs,
+      maxConcurrentDownloads: settings.maxConcurrentDownloads,
+      javaPathOverride: settings.javaPathOverride,
+    }));
+  }, [
+    settings.defaultRamMinMb,
+    settings.defaultRamMaxMb,
+    settings.defaultJvmArgs,
+    settings.maxConcurrentDownloads,
+    settings.javaPathOverride,
+  ]);
+
+  useEffect(() => {
+    setDraft((prev) =>
+      prev.discordRpcEnabled === settings.discordRpcEnabled
+        ? prev
+        : { ...prev, discordRpcEnabled: settings.discordRpcEnabled }
+    );
+  }, [settings.discordRpcEnabled]);
 
   useEffect(() => {
     onRefreshDiscordRpcStatus();
@@ -108,7 +129,7 @@ export function SettingsView({
       setJavaList(await api.detectJavaInstallations());
     } catch (err) {
       setJavaList([]);
-      onNotify(err instanceof Error ? err.message : 'Java scan failed', 'error');
+      onNotify(formatError(err, 'Java scan failed'), 'error');
     } finally {
       setJavaScanning(false);
     }
@@ -124,7 +145,7 @@ export function SettingsView({
       await onSaveSettings(draft);
       onNotify('Settings saved');
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Save failed', 'error');
+      onNotify(formatError(err, 'Save failed'), 'error');
     } finally {
       setSaving(false);
     }
@@ -137,7 +158,7 @@ export function SettingsView({
       await scanJava();
       onNotify(`Java ${major} ready`);
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Failed', 'error');
+      onNotify(formatError(err, 'Failed'), 'error');
     } finally {
       setDownloadingJava(null);
     }
@@ -151,7 +172,7 @@ export function SettingsView({
       onAccountsChanged();
       onNotify(`Active: ${created.username}`);
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Invalid name', 'error');
+      onNotify(formatError(err, 'Invalid name'), 'error');
     }
   };
 
@@ -160,7 +181,7 @@ export function SettingsView({
       await api.setActiveAccount(accountId);
       onAccountsChanged();
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Failed', 'error');
+      onNotify(formatError(err, 'Failed'), 'error');
     }
   };
 
@@ -169,7 +190,7 @@ export function SettingsView({
       await api.removeAccount(accountId);
       onAccountsChanged();
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Failed', 'error');
+      onNotify(formatError(err, 'Failed'), 'error');
     }
   };
 
@@ -180,7 +201,7 @@ export function SettingsView({
       onAccountsChanged();
       onNotify(`Refreshed: ${acc.username}`);
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Failed', 'error');
+      onNotify(formatError(err, 'Failed'), 'error');
     } finally {
       setRefreshingSession(false);
     }
@@ -566,7 +587,7 @@ export function SettingsView({
                   } catch (err) {
                     setDraft((d) => ({ ...d, discordRpcEnabled: !next }));
                     onNotify(
-                      err instanceof Error ? err.message : 'Failed to update Discord RPC',
+                      formatError(err, 'Failed to update Discord RPC'),
                       'error'
                     );
                   } finally {

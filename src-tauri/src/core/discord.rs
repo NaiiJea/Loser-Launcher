@@ -224,7 +224,10 @@ impl DiscordIpcConnection {
 
         // Read handshake response frame so Discord accepts subsequent SET_ACTIVITY frames.
         let mut conn = Self { stream };
-        let _ = conn.read_frame()?;
+        let (op, body) = conn.read_frame()?;
+        if op == OP_CLOSE {
+            return Err(format!("Discord closed IPC during handshake: {body}"));
+        }
         Ok(conn)
     }
 
@@ -255,7 +258,10 @@ impl DiscordIpcConnection {
             .write_all(&frame)
             .map_err(|e| format!("Failed to send Discord activity: {e}"))?;
         let _ = self.stream.flush();
-        let _ = self.read_frame();
+        let (op, body) = self.read_frame()?;
+        if op == OP_CLOSE {
+            return Err(format!("Discord closed IPC connection: {body}"));
+        }
         Ok(())
     }
 
@@ -272,10 +278,13 @@ impl DiscordIpcConnection {
     }
 }
 
+type IpcConnector = Box<dyn Fn() -> Result<DiscordIpcConnection, String> + Send + 'static>;
+
 #[derive(Clone)]
 pub struct DiscordRpcManager {
     tx: Sender<RpcCommand>,
     status: Arc<Mutex<DiscordRpcStatus>>,
+    listener: Option<DiscordStatusSink>,
 }
 
 impl DiscordRpcManager {
@@ -284,6 +293,18 @@ impl DiscordRpcManager {
     }
 
     pub fn new_with_listener(initial_enabled: bool, listener: Option<DiscordStatusSink>) -> Self {
+        Self::new_with_connector(
+            initial_enabled,
+            listener,
+            Box::new(DiscordIpcConnection::connect),
+        )
+    }
+
+    fn new_with_connector(
+        initial_enabled: bool,
+        listener: Option<DiscordStatusSink>,
+        connector: IpcConnector,
+    ) -> Self {
         let initial_presence = DiscordPresence::idle_now();
         let status = Arc::new(Mutex::new(DiscordRpcStatus {
             enabled: initial_enabled,
@@ -298,6 +319,7 @@ impl DiscordRpcManager {
 
         let (tx, rx) = mpsc::channel::<RpcCommand>();
         let status_ref = status.clone();
+        let thread_listener = listener.clone();
 
         let _ = std::thread::Builder::new()
             .name("discord-rpc".to_string())
@@ -334,7 +356,7 @@ impl DiscordRpcManager {
                     };
 
                     if changed {
-                        if let Some(sink) = listener.as_ref() {
+                        if let Some(sink) = thread_listener.as_ref() {
                             sink(next_status);
                         }
                     }
@@ -345,7 +367,7 @@ impl DiscordRpcManager {
                                             presence: &DiscordPresence| {
                     if conn.is_none() {
                         *last_attempt = Some(Instant::now());
-                        match DiscordIpcConnection::connect() {
+                        match connector() {
                             Ok(c) => {
                                 eprintln!("[Discord RPC] Connected to Discord IPC.");
                                 *conn = Some(c);
@@ -441,7 +463,11 @@ impl DiscordRpcManager {
                 }
             });
 
-        Self { tx, status }
+        Self {
+            tx,
+            status,
+            listener,
+        }
     }
 
     pub fn set_enabled(&self, enabled: bool) {
@@ -456,7 +482,8 @@ impl DiscordRpcManager {
             && ack_rx.recv_timeout(SYNC_WAIT_TIMEOUT).is_ok();
 
         if !synced {
-            if let Ok(mut guard) = self.status.lock() {
+            let updated = if let Ok(mut guard) = self.status.lock() {
+                let prev = guard.clone();
                 guard.enabled = enabled;
                 if !enabled {
                     guard.connected = false;
@@ -465,6 +492,18 @@ impl DiscordRpcManager {
                 } else if guard.presence == "Disabled" {
                     guard.presence = "In the menus".to_string();
                     guard.last_error = None;
+                }
+                if *guard != prev {
+                    Some(guard.clone())
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            if let Some(next_status) = updated {
+                if let Some(sink) = self.listener.as_ref() {
+                    sink(next_status);
                 }
             }
         }
@@ -568,7 +607,11 @@ mod tests {
 
     #[test]
     fn set_enabled_false_updates_status_immediately() {
-        let mgr = DiscordRpcManager::new(true);
+        let mgr = DiscordRpcManager::new_with_connector(
+            true,
+            None,
+            Box::new(|| Err("Discord IPC unavailable".to_string())),
+        );
         mgr.set_enabled(false);
         let st = mgr.status();
         assert!(!st.enabled);
@@ -596,22 +639,74 @@ mod tests {
         assert_eq!(payload["args"]["activity"]["state"], "MC 1.21.4");
     }
 
+    fn wait_for_status<F>(
+        state: &Arc<(Mutex<Vec<DiscordRpcStatus>>, std::sync::Condvar)>,
+        timeout: Duration,
+        predicate: F,
+    ) -> DiscordRpcStatus
+    where
+        F: Fn(&DiscordRpcStatus) -> bool,
+    {
+        let (lock, cvar) = &**state;
+        let guard = lock.lock().unwrap();
+        let (guard, timeout_res) = cvar
+            .wait_timeout_while(guard, timeout, |events| !events.iter().any(&predicate))
+            .unwrap();
+        assert!(
+            !timeout_res.timed_out() || guard.iter().any(&predicate),
+            "Timed out waiting for expected Discord RPC status; recorded: {:?}",
+            *guard
+        );
+        guard.iter().rev().find(|s| predicate(s)).cloned().unwrap()
+    }
+
     #[test]
     fn toggle_and_shutdown_sync_status_and_notify_listener() {
-        let events = Arc::new(Mutex::new(Vec::<DiscordRpcStatus>::new()));
-        let events_ref = events.clone();
+        let state = Arc::new((Mutex::new(Vec::<DiscordRpcStatus>::new()), std::sync::Condvar::new()));
+        let state_ref = state.clone();
         let sink: DiscordStatusSink = Arc::new(move |status| {
-            events_ref.lock().unwrap().push(status);
+            let (lock, cvar) = &*state_ref;
+            lock.lock().unwrap().push(status);
+            cvar.notify_all();
         });
 
-        let mgr = DiscordRpcManager::new_with_listener(false, Some(sink));
+        let mgr = DiscordRpcManager::new_with_connector(
+            false,
+            Some(sink),
+            Box::new(|| {
+                Ok(DiscordIpcConnection {
+                    stream: Box::new(MockTransport {
+                        read_buf: std::io::Cursor::new(encode_frame(
+                            OP_FRAME,
+                            r#"{"cmd":"SET_ACTIVITY","evt":null}"#,
+                        )),
+                        written: Vec::new(),
+                    }),
+                })
+            }),
+        );
         mgr.set_enabled(true);
+        let enabled_event = wait_for_status(&state, Duration::from_secs(5), |s| {
+            s.enabled && (s.connected || s.last_error.is_some())
+        });
+        assert!(enabled_event.enabled);
+        assert_eq!(enabled_event.presence, "In the menus");
+        assert!(enabled_event.connected || enabled_event.last_error.is_some());
+
         let enabled_status = mgr.status();
         assert!(enabled_status.enabled);
         assert_eq!(enabled_status.presence, "In the menus");
         assert!(enabled_status.connected || enabled_status.last_error.is_some());
 
         mgr.set_enabled(false);
+        let disabled_event = wait_for_status(&state, Duration::from_secs(5), |s| {
+            !s.enabled && !s.connected && s.presence == "Disabled" && s.last_error.is_none()
+        });
+        assert!(!disabled_event.enabled);
+        assert!(!disabled_event.connected);
+        assert_eq!(disabled_event.presence, "Disabled");
+        assert!(disabled_event.last_error.is_none());
+
         let disabled_status = mgr.status();
         assert!(!disabled_status.enabled);
         assert!(!disabled_status.connected);
@@ -621,10 +716,67 @@ mod tests {
         mgr.shutdown();
         mgr.shutdown();
 
-        let recorded = events.lock().unwrap();
+        let recorded = state.0.lock().unwrap();
         assert!(recorded.iter().any(|s| s.enabled));
         assert!(recorded
             .iter()
             .any(|s| !s.enabled && !s.connected && s.presence == "Disabled"));
+    }
+
+    struct MockTransport {
+        read_buf: std::io::Cursor<Vec<u8>>,
+        written: Vec<u8>,
+    }
+
+    impl Read for MockTransport {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            self.read_buf.read(buf)
+        }
+    }
+
+    impl Write for MockTransport {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.written.extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn send_activity_detects_close_eof_and_valid_frame() {
+        let idle = DiscordPresence::Idle { started_at: 123 };
+
+        // Peer responds with OP_CLOSE
+        let close_frame = encode_frame(OP_CLOSE, r#"{"code":1000,"message":"bye"}"#);
+        let mut close_conn = DiscordIpcConnection {
+            stream: Box::new(MockTransport {
+                read_buf: std::io::Cursor::new(close_frame),
+                written: Vec::new(),
+            }),
+        };
+        let err = close_conn.send_activity(&idle).unwrap_err();
+        assert!(err.contains("closed IPC"));
+
+        // Peer closes pipe (EOF)
+        let mut eof_conn = DiscordIpcConnection {
+            stream: Box::new(MockTransport {
+                read_buf: std::io::Cursor::new(Vec::new()),
+                written: Vec::new(),
+            }),
+        };
+        assert!(eof_conn.send_activity(&idle).is_err());
+
+        // Peer responds with valid OP_FRAME
+        let ok_frame = encode_frame(OP_FRAME, r#"{"cmd":"SET_ACTIVITY","evt":null}"#);
+        let mut ok_conn = DiscordIpcConnection {
+            stream: Box::new(MockTransport {
+                read_buf: std::io::Cursor::new(ok_frame),
+                written: Vec::new(),
+            }),
+        };
+        assert!(ok_conn.send_activity(&idle).is_ok());
     }
 }

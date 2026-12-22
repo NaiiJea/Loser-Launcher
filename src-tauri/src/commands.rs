@@ -22,7 +22,9 @@ use crate::core::java::{
     detect_java_installations as detect_java_sys, download_adoptium_jre, ensure_java_for_version,
     validate_java_executable as validate_java_exec, JavaInstallation,
 };
-use crate::core::launcher::{redact_log_text, redact_secrets, ProcessManager};
+use crate::core::launcher::{
+    redact_log_text, redact_secrets, validate_launch_inputs, ProcessManager,
+};
 use crate::core::loaders::{get_loader, LoaderVersionInfo, ModLoaderKind};
 use crate::core::modrinth::{install_mod_to_instance, search_mods, ModrinthSearchResponse};
 use crate::core::paths::AppPaths;
@@ -306,6 +308,16 @@ pub async fn launch_instance(
             }
         };
 
+        let java_log_line = redact_secrets(
+            &format!(
+                "[Loser Launcher] Using Java {} ({} {}) at {}",
+                java_info.major_version,
+                java_info.vendor,
+                java_info.version_string,
+                java_path
+            ),
+            &session_secrets,
+        );
         state
             .process
             .push_log(
@@ -313,21 +325,22 @@ pub async fn launch_instance(
                     instance_id: inst.id.clone(),
                     stream: "launcher".into(),
                     level: LogLevel::INFO,
-                    line: format!(
-                        "[Loser Launcher] Using Java {} ({} {}) at {}",
-                        java_info.major_version,
-                        java_info.vendor,
-                        java_info.version_string,
-                        java_path
-                    ),
+                    line: java_log_line,
                     timestamp: Local::now().format("%H:%M:%S").to_string(),
                 },
                 &c_sink,
             )
             .await;
 
+        validate_launch_inputs(&java_path, &inst, &bundle, &session)?;
+
         state.instances.touch_last_played(&inst.id)?;
         state.playtime.start(&inst.id);
+        state.discord_rpc.set_playing(
+            inst.name.clone(),
+            inst.loader.as_str().to_string(),
+            inst.mc_version.clone(),
+        );
 
         let playtime_ref = state.playtime.clone();
         let instances_ref = state.instances.clone();
@@ -349,12 +362,6 @@ pub async fn launch_instance(
                 on_exit,
             )
             .await?;
-
-        state.discord_rpc.set_playing(
-            inst.name.clone(),
-            inst.loader.as_str().to_string(),
-            inst.mc_version.clone(),
-        );
 
         Ok(())
     }

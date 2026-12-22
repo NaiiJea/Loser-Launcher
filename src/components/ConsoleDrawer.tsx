@@ -62,9 +62,12 @@ export function ConsolePanel({
   const bottomRef = useRef<HTMLDivElement>(null);
   const copyTimerRef = useRef<number | null>(null);
   const exportTimerRef = useRef<number | null>(null);
+  const isMountedRef = useRef(true);
 
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
+      isMountedRef.current = false;
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
       }
@@ -85,7 +88,7 @@ export function ConsolePanel({
     if (autoScroll && bottomRef.current) {
       bottomRef.current.scrollIntoView({ behavior: 'auto' });
     }
-  }, [filtered.length, autoScroll]);
+  }, [filtered, autoScroll]);
 
   const handleCopy = async () => {
     if (filtered.length === 0) return;
@@ -110,11 +113,13 @@ export function ConsolePanel({
       }
     }
 
+    if (!isMountedRef.current) return;
     setCopyStatus(ok ? 'copied' : 'error');
     if (copyTimerRef.current !== null) {
       window.clearTimeout(copyTimerRef.current);
     }
     copyTimerRef.current = window.setTimeout(() => {
+      if (!isMountedRef.current) return;
       setCopyStatus('idle');
       copyTimerRef.current = null;
     }, 1800);
@@ -127,12 +132,14 @@ export function ConsolePanel({
     const defaultName = buildConsoleExportFilename(selectedInstance?.name);
     try {
       const result = await api.exportConsoleLogs(text, defaultName);
+      if (!isMountedRef.current) return;
       if (result === null) {
         setExportStatus('idle');
         return;
       }
       setExportStatus('exported');
     } catch {
+      if (!isMountedRef.current) return;
       setExportStatus('error');
     }
 
@@ -140,6 +147,7 @@ export function ConsolePanel({
       window.clearTimeout(exportTimerRef.current);
     }
     exportTimerRef.current = window.setTimeout(() => {
+      if (!isMountedRef.current) return;
       setExportStatus('idle');
       exportTimerRef.current = null;
     }, 2000);

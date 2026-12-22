@@ -57,7 +57,7 @@ export function redactConsoleLine(line: string): string {
   );
 
   // Authorization / Bearer headers (case-insensitive)
-  out = out.replace(/\b(Bearer\s+)(?!\[REDACTED\])([^\s"',]+)/gi, `$1${REDACTED}`);
+  out = out.replace(/\b(Bearer\s+["']?)(?!\[REDACTED\])([^\s"',;}\])]+)/gi, `$1${REDACTED}`);
 
   // Key-value and JSON token fields
   out = out.replace(
