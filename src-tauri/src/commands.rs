@@ -484,7 +484,7 @@ pub async fn pick_java_executable() -> LauncherResult<Option<String>> {
                 return Ok(None);
             }
             let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            return Ok(if path.is_empty() { None } else { Some(path) });
+            Ok(if path.is_empty() { None } else { Some(path) })
         }
     })
     .await
