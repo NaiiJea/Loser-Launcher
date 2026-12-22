@@ -42,7 +42,7 @@ export function isTauriRuntime(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 }
 
-const APP_FALLBACK_VERSION = '1.0.0-beta.3';
+const APP_FALLBACK_VERSION = '1.0.0-beta.4';
 
 // ---------------------------------------------------------------------------
 // Browser Mock Event Bus & Persistence (used when not inside Tauri WebView)

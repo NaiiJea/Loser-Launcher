@@ -407,6 +407,16 @@ impl DiscordRpcManager {
     }
 
     pub fn set_enabled(&self, enabled: bool) {
+        if let Ok(mut guard) = self.status.lock() {
+            guard.enabled = enabled;
+            if !enabled {
+                guard.connected = false;
+                guard.presence = "Disabled".to_string();
+                guard.last_error = None;
+            } else {
+                guard.last_error = None;
+            }
+        }
         let _ = self.tx.send(RpcCommand::SetEnabled(enabled));
     }
 
@@ -496,6 +506,17 @@ mod tests {
         assert_eq!(st.presence, "Disabled");
         mgr.set_playing("Test".into(), "Vanilla".into(), "1.21.4".into());
         mgr.set_idle();
+        mgr.shutdown();
+    }
+
+    #[test]
+    fn set_enabled_false_updates_status_immediately() {
+        let mgr = DiscordRpcManager::new(true);
+        mgr.set_enabled(false);
+        let st = mgr.status();
+        assert!(!st.enabled);
+        assert!(!st.connected);
+        assert_eq!(st.presence, "Disabled");
         mgr.shutdown();
     }
 }

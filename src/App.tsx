@@ -439,6 +439,9 @@ export function App() {
                 setMsModalOpen(true);
               }}
               onSaveSettings={handleSaveSettings}
+              onDiscordRpcChanged={(enabled) =>
+                setSettings((prev) => ({ ...prev, discordRpcEnabled: enabled }))
+              }
               onNotify={notify}
             />
           )}

@@ -59,6 +59,10 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
+      - name: Sync Cargo.lock version
+        working-directory: src-tauri
+        run: cargo update -p loser-launcher --offline
+
       - name: Check version sync
         run: npm run version:check
 
