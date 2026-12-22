@@ -1,5 +1,5 @@
 name: Bug Report
-description: Report a bug or crash in Loser Launcher
+description: Report a bug or crash in Loser Launcher or the Windows Bootstrapper
 labels: ["bug"]
 body:
   - type: markdown
@@ -7,6 +7,18 @@ body:
       value: |
         Thanks for reporting a bug! Please fill out the details below so we can reproduce and fix it.
         If this is a **security vulnerability**, please do not open a public issue — report it privately via [GitHub Security Advisories](https://github.com/NaiiJea/Loser-Launcher/security/advisories/new).
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Affected Area
+      description: Which part of the project is affected?
+      options:
+        - Main App (Loser Launcher)
+        - Windows Bootstrapper (LoserLauncherSetup.exe)
+        - Other / Docs / CI
+    validations:
+      required: true
 
   - type: textarea
     id: description
@@ -22,7 +34,7 @@ body:
       label: Steps to Reproduce
       description: Steps to reproduce the behavior.
       placeholder: |
-        1. Open Loser Launcher
+        1. Open Loser Launcher (or LoserLauncherSetup.exe)
         2. Select instance '...'
         3. Click '...'
         4. See error
@@ -44,7 +56,9 @@ body:
       options:
         - Windows 11
         - Windows 10
-        - Linux
+        - Linux (AppImage)
+        - Linux (deb)
+        - Linux (Other)
         - Other
     validations:
       required: true
@@ -52,11 +66,20 @@ body:
   - type: input
     id: launcher_version
     attributes:
-      label: Launcher Version
-      description: Shown in the title bar or release tag.
-      placeholder: 1.0.0-beta.2
+      label: App / Release Version
+      description: Shown in the title bar or GitHub release tag.
+      placeholder: 1.0.0-beta.4
     validations:
       required: true
+
+  - type: input
+    id: java_runtime
+    attributes:
+      label: Java Runtime
+      description: Optional — helpful for launch, crash, or Java selector issues.
+      placeholder: e.g. Managed Temurin 21, System Java 17, Custom path override
+    validations:
+      required: false
 
   - type: input
     id: mc_version
@@ -64,12 +87,14 @@ body:
       label: Minecraft Version & Mod Loader
       description: Optional — fill in if the issue happens when launching or managing an instance.
       placeholder: e.g. 1.21.4 / Fabric, 1.8.9 / Ornithe, Vanilla
+    validations:
+      required: false
 
   - type: textarea
     id: logs
     attributes:
-      label: Logs / Screenshots
-      description: Paste relevant console output or attach screenshots. **Please redact any tokens, session IDs, or personal information before posting.**
+      label: Console Logs / Screenshots
+      description: Paste relevant output from the in-app **Live Console** or attach screenshots. **Please redact any tokens, `Bearer` headers, session IDs, or personal information before posting.**
       render: text
 
   - type: checkboxes
@@ -79,5 +104,5 @@ body:
       options:
         - label: I searched existing issues and this is not a duplicate.
           required: true
-        - label: I removed any tokens or personal information from logs and screenshots.
+        - label: I removed any tokens, session IDs, or personal information from logs and screenshots.
           required: true

@@ -2,6 +2,20 @@ name: Feature Request
 description: Suggest a new feature or improvement for Loser Launcher
 labels: ["enhancement"]
 body:
+  - type: dropdown
+    id: component
+    attributes:
+      label: Target Area
+      description: Which part of the project does this request relate to?
+      options:
+        - Main App (Loser Launcher)
+        - Windows Bootstrapper (LoserLauncherSetup.exe)
+        - Java / Mod Management
+        - UI / UX
+        - Other
+    validations:
+      required: true
+
   - type: textarea
     id: motivation
     attributes:
