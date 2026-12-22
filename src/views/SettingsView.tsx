@@ -15,6 +15,7 @@ import { AccountBadge, PlayerAvatar } from '../components/Sidebar';
 import { MicrosoftMark } from '../components/MicrosoftLoginModal';
 import type {
   Account,
+  DiscordRpcStatus,
   JavaInstallation,
   LauncherSettings,
 } from '../types/launcher';
@@ -63,10 +64,23 @@ export function SettingsView({
 
   const [offlineName, setOfflineName] = useState('');
   const [refreshingSession, setRefreshingSession] = useState(false);
+  const [rpcStatus, setRpcStatus] = useState<DiscordRpcStatus | null>(null);
 
   useEffect(() => {
     setDraft(settings);
   }, [settings]);
+
+  const refreshRpcStatus = useCallback(async () => {
+    try {
+      setRpcStatus(await api.getDiscordRpcStatus());
+    } catch {
+      // Non-fatal: Discord RPC status is optional
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshRpcStatus();
+  }, [refreshRpcStatus, settings.discordRpcEnabled]);
 
   useEffect(() => {
     let cancelled = false;
@@ -489,6 +503,62 @@ export function SettingsView({
                   className="h-9 w-20 rounded-[10px] bg-white/[0.05] px-3 text-center text-[12.5px] font-semibold text-white tabular-nums focus:bg-white/[0.09] focus:outline-none transition-colors [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                 />
               </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-3 border-t border-white/[0.06] pt-3.5">
+              <div className="min-w-0">
+                <div className="text-[12px] font-medium text-zinc-300">
+                  Discord Rich Presence
+                </div>
+                <div className="mt-0.5 flex items-center gap-1.5 text-[10.5px] text-zinc-500">
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      !draft.discordRpcEnabled
+                        ? 'bg-zinc-600'
+                        : rpcStatus?.connected
+                          ? 'bg-[#34d399]'
+                          : 'bg-[#fbbf24]'
+                    }`}
+                  />
+                  <span>
+                    {!draft.discordRpcEnabled
+                      ? 'Disabled'
+                      : rpcStatus?.connected
+                        ? `Connected · ${rpcStatus.presence}`
+                        : 'Waiting for Discord (local IPC)'}
+                  </span>
+                </div>
+              </div>
+              <button
+                id="settings-discord-rpc-toggle"
+                type="button"
+                role="switch"
+                aria-checked={draft.discordRpcEnabled}
+                onClick={async () => {
+                  const next = !draft.discordRpcEnabled;
+                  setDraft((d) => ({ ...d, discordRpcEnabled: next }));
+                  try {
+                    const updated = await api.setDiscordRpcEnabled(next);
+                    setRpcStatus(updated);
+                    onNotify(next ? 'Discord RPC enabled' : 'Discord RPC disabled');
+                  } catch (err) {
+                    setDraft((d) => ({ ...d, discordRpcEnabled: !next }));
+                    onNotify(
+                      err instanceof Error ? err.message : 'Failed to update Discord RPC',
+                      'error'
+                    );
+                  }
+                }}
+                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                  draft.discordRpcEnabled ? 'bg-[#34d399]' : 'bg-white/[0.12]'
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 rounded-full bg-white shadow transition-transform ${
+                    draft.discordRpcEnabled ? 'translate-x-6' : 'translate-x-1'
+                  }`}
+                />
+              </button>
             </div>
 
             <div className="grid grid-cols-2 gap-2.5 border-t border-white/[0.06] pt-3.5 tabular-nums">

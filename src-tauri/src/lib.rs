@@ -50,9 +50,18 @@ pub fn run() {
             commands::delete_instance_mod,
             commands::get_settings,
             commands::save_settings,
+            commands::get_discord_rpc_status,
+            commands::set_discord_rpc_enabled,
             signature_packs::get_signature_packs,
             signature_packs::install_signature_pack,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Loser Launcher");
+        .build(tauri::generate_context!())
+        .expect("error while building Loser Launcher")
+        .run(|app_handle, event| {
+            if let tauri::RunEvent::Exit = event {
+                if let Some(state) = app_handle.try_state::<AppState>() {
+                    state.discord_rpc.shutdown();
+                }
+            }
+        });
 }

@@ -1,4 +1,5 @@
 pub mod auth;
+pub mod discord;
 pub mod downloader;
 pub mod events;
 pub mod instances;

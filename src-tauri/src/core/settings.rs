@@ -23,6 +23,10 @@ fn default_max_concurrent_downloads() -> usize {
     12
 }
 
+fn default_discord_rpc_enabled() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LauncherSettings {
@@ -36,6 +40,8 @@ pub struct LauncherSettings {
     pub max_concurrent_downloads: usize,
     #[serde(default)]
     pub java_path_override: Option<String>,
+    #[serde(default = "default_discord_rpc_enabled")]
+    pub discord_rpc_enabled: bool,
 }
 
 impl Default for LauncherSettings {
@@ -46,6 +52,7 @@ impl Default for LauncherSettings {
             default_jvm_args: default_jvm_args(),
             max_concurrent_downloads: default_max_concurrent_downloads(),
             java_path_override: None,
+            discord_rpc_enabled: default_discord_rpc_enabled(),
         }
     }
 }
@@ -62,6 +69,7 @@ pub fn sanitize_settings(settings: &LauncherSettings) -> LauncherSettings {
             .as_ref()
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty()),
+        discord_rpc_enabled: settings.discord_rpc_enabled,
     }
 }
 
@@ -119,6 +127,7 @@ mod tests {
                 default_jvm_args: "  -XX:+UseG1GC  ".into(),
                 max_concurrent_downloads: 99,
                 java_path_override: Some("   ".into()),
+                discord_rpc_enabled: false,
             },
         )
         .unwrap();
@@ -128,6 +137,7 @@ mod tests {
         assert_eq!(saved.default_jvm_args, "-XX:+UseG1GC");
         assert_eq!(saved.max_concurrent_downloads, 32);
         assert_eq!(saved.java_path_override, None);
+        assert!(!saved.discord_rpc_enabled);
 
         let with_override = save_settings(
             &paths,
@@ -166,6 +176,7 @@ mod tests {
         assert_eq!(loaded.default_jvm_args, "-XX:+UseG1GC");
         assert_eq!(loaded.max_concurrent_downloads, 8);
         assert_eq!(loaded.java_path_override, None);
+        assert!(loaded.discord_rpc_enabled);
     }
 
     #[test]
@@ -179,5 +190,6 @@ mod tests {
         assert_eq!(loaded.default_ram_max_mb, 4096);
         assert_eq!(loaded.max_concurrent_downloads, 12);
         assert_eq!(loaded.java_path_override, None);
+        assert!(loaded.discord_rpc_enabled);
     }
 }

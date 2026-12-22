@@ -11,9 +11,13 @@ All launcher state, instances, and managed Java runtimes are stored locally on y
 - `instances.json` — instance profiles, loader settings, memory limits, per-instance Java overrides, and playtime counters.
 - `accounts.json` — local account metadata and offline accounts.
 - `msa_accounts.json` — Microsoft authentication metadata and tokens needed to keep you signed in.
-- `settings.json` — default JVM arguments, memory defaults, download concurrency, and global Java path override.
+- `settings.json` — default JVM arguments, memory defaults, download concurrency, global Java path override, and Discord Rich Presence toggle.
 
 You can delete any of these files at any time to remove the stored data.
+
+## Local Integrations (Optional)
+
+- **Discord Rich Presence (RPC)** — when enabled in Settings, Loser Launcher connects solely to a locally running Discord client via OS IPC (Windows Named Pipe `\\.\pipe\discord-ipc-0..9` or Unix socket `$XDG_RUNTIME_DIR/discord-ipc-0..9`) to show your current menu or active Minecraft instance. No data is sent to any Loser Launcher server, and the integration can be disabled at any time.
 
 ## External Services Contacted
 

@@ -7,6 +7,7 @@ use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_opener::OpenerExt;
 
 use crate::core::auth::AccountManager;
+use crate::core::discord::{DiscordRpcManager, DiscordRpcStatus};
 use crate::core::downloader::{
     fetch_minecraft_versions, prepare_instance_files, MinecraftVersionInfo,
 };
@@ -36,11 +37,13 @@ pub struct AppState {
     pub accounts: AccountManager,
     pub process: ProcessManager,
     pub playtime: PlaytimeTracker,
+    pub discord_rpc: DiscordRpcManager,
 }
 
 impl AppState {
     pub fn new() -> LauncherResult<Self> {
         let paths = AppPaths::default_system()?;
+        let initial_settings = load_settings(&paths).unwrap_or_default();
         let http = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(15))
             .read_timeout(Duration::from_secs(60))
@@ -49,6 +52,7 @@ impl AppState {
         let accounts = AccountManager::new(paths.clone());
         let process = ProcessManager::new();
         let playtime = PlaytimeTracker::new();
+        let discord_rpc = DiscordRpcManager::new(initial_settings.discord_rpc_enabled);
         Ok(Self {
             paths,
             http,
@@ -56,6 +60,7 @@ impl AppState {
             accounts,
             process,
             playtime,
+            discord_rpc,
         })
     }
 }
@@ -317,8 +322,10 @@ pub async fn launch_instance(
 
         let playtime_ref = state.playtime.clone();
         let instances_ref = state.instances.clone();
+        let discord_exit_ref = state.discord_rpc.clone();
         let on_exit = Arc::new(move || {
             playtime_ref.finish(&instances_ref);
+            discord_exit_ref.set_idle();
         });
 
         state
@@ -334,12 +341,19 @@ pub async fn launch_instance(
             )
             .await?;
 
+        state.discord_rpc.set_playing(
+            inst.name.clone(),
+            inst.loader.as_str().to_string(),
+            inst.mc_version.clone(),
+        );
+
         Ok(())
     }
     .await;
 
     if let Err(err) = result {
         state.playtime.finish(&state.instances);
+        state.discord_rpc.set_idle();
         let safe_err = redact_secrets(&err.to_string(), &session_secrets);
         state
             .process
@@ -379,6 +393,7 @@ pub async fn kill_instance(app: AppHandle, state: State<'_, AppState>) -> Launch
         .kill(&console_sink(app.clone()), &state_sink(app))
         .await?;
     state.playtime.finish(&state.instances);
+    state.discord_rpc.set_idle();
     Ok(())
 }
 
@@ -756,7 +771,26 @@ pub fn save_settings(
     state: State<'_, AppState>,
     settings: LauncherSettings,
 ) -> LauncherResult<LauncherSettings> {
-    save_settings_disk(&state.paths, &settings)
+    let saved = save_settings_disk(&state.paths, &settings)?;
+    state.discord_rpc.set_enabled(saved.discord_rpc_enabled);
+    Ok(saved)
+}
+
+#[tauri::command]
+pub fn get_discord_rpc_status(state: State<'_, AppState>) -> LauncherResult<DiscordRpcStatus> {
+    Ok(state.discord_rpc.status())
+}
+
+#[tauri::command]
+pub fn set_discord_rpc_enabled(
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> LauncherResult<DiscordRpcStatus> {
+    let mut settings = load_settings(&state.paths).unwrap_or_default();
+    settings.discord_rpc_enabled = enabled;
+    let saved = save_settings_disk(&state.paths, &settings)?;
+    state.discord_rpc.set_enabled(saved.discord_rpc_enabled);
+    Ok(state.discord_rpc.status())
 }
 
 #[cfg(test)]
