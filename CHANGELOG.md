@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.0.0-beta.6](https://github.com/NaiiJea/Loser-Launcher/compare/v1.0.0-beta.5...v1.0.0-beta.6) (2026-12-22)
+
+
+### Features
+
+* **console:** add log level filter and safe path redaction ([#32](https://github.com/NaiiJea/Loser-Launcher/issues/32)) ([9245a4a](https://github.com/NaiiJea/Loser-Launcher/commit/9245a4a02984d0407c44fd27572262908f43c2b5))
+* **discord:** surface live status and locale-safe updates ([#31](https://github.com/NaiiJea/Loser-Launcher/issues/31)) ([2827aae](https://github.com/NaiiJea/Loser-Launcher/commit/2827aae358b5610dc55fbfe2fe1e5dd232fa0921))
+
+
+### Bug Fixes
+
+* **discord:** switch Rich Presence strings to English ([#30](https://github.com/NaiiJea/Loser-Launcher/issues/30)) ([922be11](https://github.com/NaiiJea/Loser-Launcher/commit/922be11398d127a1c4baa804c29a6876265791bd))
+* **launcher:** sync version fallback and profile validation ([#33](https://github.com/NaiiJea/Loser-Launcher/issues/33)) ([ced2757](https://github.com/NaiiJea/Loser-Launcher/commit/ced2757c778371d044f81247f85bbeaf33a29b04))
+
 ## [1.0.0-beta.5](https://github.com/NaiiJea/Loser-Launcher/compare/v1.0.0-beta.4...v1.0.0-beta.5) (2026-12-22)
 
 
