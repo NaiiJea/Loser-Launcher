@@ -17,6 +17,7 @@ export interface Instance {
   modCount: number;
   signaturePackId?: string | null;
   totalPlaytimeSecs?: number;
+  javaMajorOverride?: number | null;
 }
 
 export interface CreateInstanceRequest {
@@ -30,6 +31,7 @@ export interface CreateInstanceRequest {
   width: number | null;
   height: number | null;
   signaturePackId?: string | null;
+  javaMajorOverride?: number | null;
 }
 
 export interface UpdateInstanceRequest {
@@ -152,6 +154,7 @@ export interface LauncherSettings {
 export interface SignatureModSpec {
   slug: string;
   required: boolean;
+  versionPin?: string | null;
 }
 
 export interface SignaturePack {
@@ -160,6 +163,7 @@ export interface SignaturePack {
   tag: string;
   mcVersion: string;
   loader: string;
+  javaMajor?: number | null;
   recommendedRamMb: number;
   mods: SignatureModSpec[];
 }

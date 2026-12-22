@@ -2,11 +2,11 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   Check,
   Download,
-  RefreshCw,
   Loader2,
+  Plus,
+  RefreshCw,
   Save,
   Trash2,
-  Plus,
 } from 'lucide-react';
 import { api } from '../lib/tauri';
 import { BentoCard } from '../components/BentoCard';
@@ -86,7 +86,7 @@ export function SettingsView({
       setJavaList(await api.detectJavaInstallations());
     } catch (err) {
       setJavaList([]);
-      onNotify(err instanceof Error ? err.message : 'JAVA SCAN FAILED', 'error');
+      onNotify(err instanceof Error ? err.message : 'Java scan failed', 'error');
     } finally {
       setJavaScanning(false);
     }
@@ -100,9 +100,9 @@ export function SettingsView({
     setSaving(true);
     try {
       await onSaveSettings(draft);
-      onNotify('SAVED');
+      onNotify('Settings saved');
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'SAVE FAILED', 'error');
+      onNotify(err instanceof Error ? err.message : 'Save failed', 'error');
     } finally {
       setSaving(false);
     }
@@ -113,9 +113,9 @@ export function SettingsView({
     try {
       await api.downloadJavaRuntime(major);
       await scanJava();
-      onNotify(`JAVA ${major} READY`);
+      onNotify(`Java ${major} ready`);
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'FAILED', 'error');
+      onNotify(err instanceof Error ? err.message : 'Failed', 'error');
     } finally {
       setDownloadingJava(null);
     }
@@ -127,9 +127,9 @@ export function SettingsView({
       const created = await api.createOfflineAccount(offlineName);
       setOfflineName('');
       onAccountsChanged();
-      onNotify(`ACTIVE: ${created.username}`);
+      onNotify(`Active: ${created.username}`);
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'INVALID NAME', 'error');
+      onNotify(err instanceof Error ? err.message : 'Invalid name', 'error');
     }
   };
 
@@ -138,7 +138,7 @@ export function SettingsView({
       await api.setActiveAccount(accountId);
       onAccountsChanged();
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'FAILED', 'error');
+      onNotify(err instanceof Error ? err.message : 'Failed', 'error');
     }
   };
 
@@ -147,7 +147,7 @@ export function SettingsView({
       await api.removeAccount(accountId);
       onAccountsChanged();
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'FAILED', 'error');
+      onNotify(err instanceof Error ? err.message : 'Failed', 'error');
     }
   };
 
@@ -156,9 +156,9 @@ export function SettingsView({
     try {
       const acc = await api.refreshActiveAccount();
       onAccountsChanged();
-      onNotify(`REFRESHED: ${acc.username}`);
+      onNotify(`Refreshed: ${acc.username}`);
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'FAILED', 'error');
+      onNotify(err instanceof Error ? err.message : 'Failed', 'error');
     } finally {
       setRefreshingSession(false);
     }
@@ -169,35 +169,33 @@ export function SettingsView({
 
   return (
     <div className="flex h-full w-full flex-col gap-3 overflow-hidden">
-      {/* Header Bento Tile */}
-      <BentoCard className="flex shrink-0 items-center justify-between px-5 py-3">
-        <h1 className="text-[13.5px] font-bold uppercase tracking-[0.16em] text-white">
-          SETTINGS
-        </h1>
+      {/* Minimal Header Row */}
+      <div className="flex shrink-0 items-center justify-between gap-3">
+        <h1 className="text-[18px] font-bold tracking-tight text-white">Settings</h1>
         <button
           type="button"
           disabled={saving}
           onClick={handleSave}
-          className="bento-btn-accent inline-flex h-8 items-center gap-1.5 px-3.5 text-[11px] font-bold uppercase tracking-[0.12em] disabled:opacity-60 cursor-pointer"
+          className="bento-btn-accent inline-flex h-8 items-center gap-1.5 rounded-[10px] px-4 text-[12px] font-bold disabled:opacity-60 cursor-pointer"
         >
           <Save className="h-3.5 w-3.5" />
-          SAVE
+          Save
         </button>
-      </BentoCard>
+      </div>
 
-      {/* Balanced Full-Height 2-Column Bento Grid */}
+      {/* Balanced Full-Height 2-Column Grid */}
       <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-2 gap-3 overflow-y-auto lg:overflow-hidden">
-        {/* Left Column: MEMORY & JVM + ACCOUNTS */}
+        {/* Left Column: Memory & JVM + Accounts */}
         <div className="flex min-h-0 flex-col gap-3">
           <BentoCard as="section" className="shrink-0 p-5 space-y-4">
-            <div className="text-[10.5px] font-semibold uppercase tracking-[0.16em] text-zinc-400">
-              MEMORY &amp; JVM
-            </div>
+            <h2 className="text-[13px] font-semibold tracking-tight text-zinc-200">
+              Memory &amp; JVM
+            </h2>
 
             <div className="grid grid-cols-2 gap-4 tabular-nums">
               <div>
-                <div className="flex items-center justify-between text-[10.5px] font-medium mb-2">
-                  <span className="text-zinc-500">MIN</span>
+                <div className="flex items-center justify-between text-[11.5px] font-medium mb-2">
+                  <span className="text-zinc-500">Min RAM</span>
                   <span className="text-zinc-200">{draft.defaultRamMinMb} MB</span>
                 </div>
                 <input
@@ -218,8 +216,8 @@ export function SettingsView({
                 />
               </div>
               <div>
-                <div className="flex items-center justify-between text-[10.5px] font-medium mb-2">
-                  <span className="text-zinc-500">MAX</span>
+                <div className="flex items-center justify-between text-[11.5px] font-medium mb-2">
+                  <span className="text-zinc-500">Max RAM</span>
                   <span className="text-white">{draft.defaultRamMaxMb} MB</span>
                 </div>
                 <input
@@ -241,18 +239,16 @@ export function SettingsView({
               </div>
             </div>
 
-            <div className="border-t border-white/[0.08] pt-3.5 space-y-2">
+            <div className="border-t border-white/[0.06] pt-3.5 space-y-2">
               <div className="flex items-center justify-between">
-                <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-500">
-                  JVM ARGS
-                </span>
+                <span className="text-[11.5px] font-medium text-zinc-400">JVM arguments</span>
                 <div className="flex items-center gap-1">
                   {JVM_PRESETS.map((p) => (
                     <button
                       key={p.label}
                       type="button"
                       onClick={() => setDraft((d) => ({ ...d, defaultJvmArgs: p.args }))}
-                      className="bento-btn-ghost px-2 py-0.5 text-[9.5px] font-semibold cursor-pointer"
+                      className="rounded-[7px] bg-white/[0.05] px-2 py-0.5 text-[10.5px] font-medium text-zinc-300 hover:bg-white/[0.1] hover:text-white transition-colors cursor-pointer"
                     >
                       {p.label}
                     </button>
@@ -263,38 +259,38 @@ export function SettingsView({
                 rows={3}
                 value={draft.defaultJvmArgs}
                 onChange={(e) => setDraft((d) => ({ ...d, defaultJvmArgs: e.target.value }))}
-                className="bento-input w-full px-3 py-2 text-[11px] leading-relaxed resize-none tabular-nums"
+                className="w-full rounded-[12px] bg-white/[0.035] px-3 py-2 text-[11.5px] leading-relaxed text-zinc-200 focus:bg-white/[0.06] focus:outline-none resize-none tabular-nums transition-colors"
               />
             </div>
           </BentoCard>
 
           <BentoCard as="section" className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden p-5">
             <div className="flex shrink-0 items-center justify-between gap-2">
-              <span className="text-[10.5px] font-semibold uppercase tracking-[0.16em] text-zinc-400">
-                ACCOUNTS
-              </span>
+              <h2 className="text-[13px] font-semibold tracking-tight text-zinc-200">
+                Accounts
+              </h2>
               <div className="flex items-center gap-1.5">
                 {activeAccount?.accountType === 'Microsoft' && (
                   <button
                     type="button"
                     disabled={refreshingSession}
                     onClick={handleRefreshActive}
-                    className="bento-btn-ghost inline-flex h-7 items-center gap-1 px-2 text-[9.5px] font-semibold uppercase tracking-wider cursor-pointer"
+                    className="inline-flex h-7 items-center gap-1.5 rounded-[8px] bg-white/[0.05] px-2.5 text-[11px] font-medium text-zinc-300 hover:bg-white/[0.1] hover:text-white transition-colors cursor-pointer"
                   >
                     <RefreshCw
                       className={`h-3 w-3 ${refreshingSession ? 'animate-spin' : ''}`}
                     />
-                    SYNC
+                    Sync
                   </button>
                 )}
                 <button
                   id="settings-ms-login-btn"
                   type="button"
                   onClick={onOpenMsLogin}
-                  className="bento-btn-accent inline-flex h-7 items-center gap-1.5 px-2.5 text-[9.5px] font-bold uppercase tracking-wider cursor-pointer"
+                  className="bento-btn-accent inline-flex h-7 items-center gap-1.5 rounded-[8px] px-2.5 text-[11px] font-bold cursor-pointer"
                 >
                   <MicrosoftMark className="h-3 w-3 shrink-0" />
-                  MICROSOFT
+                  Microsoft
                 </button>
               </div>
             </div>
@@ -303,8 +299,8 @@ export function SettingsView({
               {accounts.map((acc) => (
                 <div
                   key={acc.id}
-                  className={`flex items-center justify-between gap-2.5 px-2.5 py-2 ${
-                    acc.isActive ? 'bento-inner-active' : 'bento-inner'
+                  className={`flex items-center justify-between gap-2.5 rounded-[12px] px-3 py-2 transition-colors ${
+                    acc.isActive ? 'bg-white/[0.08]' : 'bg-white/[0.03] hover:bg-white/[0.05]'
                   }`}
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
@@ -325,15 +321,15 @@ export function SettingsView({
                       <button
                         type="button"
                         onClick={() => handleSetActiveAccount(acc.id)}
-                        className="bento-btn-ghost px-2 py-0.5 text-[9.5px] font-semibold uppercase cursor-pointer"
+                        className="rounded-[7px] bg-white/[0.06] px-2.5 py-1 text-[10.5px] font-medium text-zinc-200 hover:bg-white/[0.12] hover:text-white transition-colors cursor-pointer"
                       >
-                        USE
+                        Use
                       </button>
                     )}
                     <button
                       type="button"
                       onClick={() => handleRemoveAccount(acc.id)}
-                      className="bento-btn-ghost flex h-6 w-6 items-center justify-center text-zinc-500 hover:border-[#f87171]/40 hover:text-[#f87171] cursor-pointer"
+                      className="flex h-6 w-6 items-center justify-center rounded-[7px] bg-white/[0.04] text-zinc-500 hover:bg-red-500/15 hover:text-[#f87171] transition-colors cursor-pointer"
                       aria-label="Remove account"
                     >
                       <Trash2 className="h-3 w-3" />
@@ -343,33 +339,33 @@ export function SettingsView({
               ))}
             </div>
 
-            <form onSubmit={handleAddOffline} className="flex shrink-0 items-center gap-1.5 pt-1">
+            <form onSubmit={handleAddOffline} className="flex shrink-0 items-center gap-2 pt-1">
               <input
                 type="text"
                 value={offlineName}
                 onChange={(e) => setOfflineName(e.target.value)}
-                placeholder="USERNAME"
-                className="bento-input h-8 flex-1 px-3 text-[11px]"
+                placeholder="Offline username"
+                className="h-8 flex-1 rounded-[10px] bg-white/[0.04] px-3 text-[12px] text-zinc-100 placeholder:text-zinc-500 focus:bg-white/[0.07] focus:outline-none transition-colors"
               />
               <button
                 type="submit"
-                className="bento-btn-ghost inline-flex h-8 items-center gap-1 px-3 text-[10px] font-semibold uppercase tracking-wider cursor-pointer"
+                className="inline-flex h-8 items-center gap-1 rounded-[10px] bg-white/[0.06] px-3 text-[11.5px] font-medium text-zinc-200 hover:bg-white/[0.12] hover:text-white transition-colors cursor-pointer"
               >
-                <Plus className="h-3 w-3" />
-                ADD
+                <Plus className="h-3.5 w-3.5" />
+                Add
               </button>
             </form>
           </BentoCard>
         </div>
 
-        {/* Right Column: JAVA RUNTIMES + DOWNLOADS & LAUNCHER */}
+        {/* Right Column: Java Runtimes + Launcher */}
         <div className="flex min-h-0 flex-col gap-3">
           <BentoCard as="section" className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-hidden p-5">
             <div className="flex shrink-0 items-center justify-between">
-              <span className="text-[10.5px] font-semibold uppercase tracking-[0.16em] text-zinc-400">
-                JAVA RUNTIMES
-              </span>
-              <div className="bento-inner flex items-center gap-0.5 p-0.5">
+              <h2 className="text-[13px] font-semibold tracking-tight text-zinc-200">
+                Java Runtimes
+              </h2>
+              <div className="flex items-center gap-0.5 rounded-[10px] bg-white/[0.04] p-0.5">
                 {(['auto', 'manual'] as const).map((m) => (
                   <button
                     key={m}
@@ -380,8 +376,10 @@ export function SettingsView({
                         javaPathOverride: m === 'auto' ? null : (d.javaPathOverride ?? ''),
                       }))
                     }
-                    className={`rounded-[8px] px-2.5 py-0.5 text-[9.5px] font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
-                      javaMode === m ? 'bento-btn-accent' : 'text-zinc-500 hover:text-zinc-200'
+                    className={`rounded-[8px] px-2.5 py-0.5 text-[10.5px] font-medium capitalize transition-colors cursor-pointer ${
+                      javaMode === m
+                        ? 'bg-white text-[#070709] font-semibold'
+                        : 'text-zinc-500 hover:text-zinc-200'
                     }`}
                   >
                     {m}
@@ -398,7 +396,7 @@ export function SettingsView({
                   setDraft((d) => ({ ...d, javaPathOverride: e.target.value }))
                 }
                 placeholder="/path/to/bin/java"
-                className="bento-input h-9 w-full shrink-0 px-3 text-[11.5px]"
+                className="h-9 w-full shrink-0 rounded-[10px] bg-white/[0.04] px-3 text-[12px] text-zinc-100 placeholder:text-zinc-500 focus:bg-white/[0.07] focus:outline-none transition-colors"
               />
             ) : (
               <>
@@ -412,10 +410,10 @@ export function SettingsView({
                         type="button"
                         disabled={busy}
                         onClick={() => handleDownloadJava(major)}
-                        className={`inline-flex h-8 items-center gap-1.5 rounded-[10px] border px-2.5 text-[10px] font-semibold uppercase tracking-wider transition-colors tabular-nums cursor-pointer ${
+                        className={`inline-flex h-8 items-center gap-1.5 rounded-[10px] px-3 text-[11px] font-semibold transition-colors tabular-nums cursor-pointer ${
                           installed
-                            ? 'bento-pill-accent'
-                            : 'border-white/[0.09] bg-white/[0.03] text-zinc-300 hover:bg-white/[0.08]'
+                            ? 'bg-white/[0.1] text-white'
+                            : 'bg-white/[0.04] text-zinc-300 hover:bg-white/[0.08]'
                         }`}
                       >
                         {busy ? (
@@ -425,7 +423,7 @@ export function SettingsView({
                         ) : (
                           <Download className="h-3 w-3" />
                         )}
-                        J{major}
+                        Java {major}
                       </button>
                     );
                   })}
@@ -433,30 +431,30 @@ export function SettingsView({
                     type="button"
                     onClick={scanJava}
                     disabled={javaScanning}
-                    className="bento-btn-ghost ml-auto flex h-8 w-8 items-center justify-center cursor-pointer"
+                    className="ml-auto flex h-8 w-8 items-center justify-center rounded-[10px] bg-white/[0.04] text-zinc-300 hover:bg-white/[0.1] hover:text-white transition-colors cursor-pointer"
                     aria-label="Rescan Java"
                   >
                     <RefreshCw className={`h-3.5 w-3.5 ${javaScanning ? 'animate-spin' : ''}`} />
                   </button>
                 </div>
 
-                <div className="bento-inner min-h-0 flex-1 overflow-y-auto space-y-1.5 p-2.5">
+                <div className="min-h-0 flex-1 overflow-y-auto rounded-[12px] bg-white/[0.03] p-2.5 space-y-1">
                   {javaList.length === 0 ? (
-                    <div className="flex h-full items-center justify-center text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-500">
-                      NONE DETECTED
+                    <div className="flex h-full items-center justify-center text-[12px] font-medium text-zinc-500">
+                      None detected
                     </div>
                   ) : (
                     javaList.map((j) => (
                       <div
                         key={j.path}
-                        className="flex items-center justify-between gap-2 rounded-[8px] px-2 py-1 text-[11px] tabular-nums hover:bg-white/[0.03]"
+                        className="flex items-center justify-between gap-2 rounded-[8px] px-2.5 py-1.5 text-[11.5px] tabular-nums hover:bg-white/[0.04] transition-colors"
                       >
                         <span className="truncate text-zinc-200" title={j.path}>
-                          J{j.majorVersion} · {j.vendor} ({j.versionString})
+                          Java {j.majorVersion} · {j.vendor} ({j.versionString})
                         </span>
                         {j.isManaged && (
-                          <span className="shrink-0 rounded-[5px] bg-white/[0.08] px-1.5 py-[1px] text-[8.5px] font-semibold uppercase text-zinc-300">
-                            MANAGED
+                          <span className="shrink-0 rounded-full bg-white/[0.08] px-2 py-[1px] text-[9.5px] font-medium text-zinc-300">
+                            Managed
                           </span>
                         )}
                       </div>
@@ -467,20 +465,20 @@ export function SettingsView({
             )}
           </BentoCard>
 
-          <BentoCard as="section" className="shrink-0 p-5 space-y-3.5">
-            <div className="text-[10.5px] font-semibold uppercase tracking-[0.16em] text-zinc-400">
-              DOWNLOADS &amp; LAUNCHER
-            </div>
+          <BentoCard as="section" className="shrink-0 p-5 space-y-4">
+            <h2 className="text-[13px] font-semibold tracking-tight text-zinc-200">
+              Launcher
+            </h2>
 
             <div className="flex items-center justify-between gap-3">
               <label
                 htmlFor="settings-threads"
-                className="text-[10.5px] font-semibold uppercase tracking-[0.12em] text-zinc-300"
+                className="text-[12px] font-medium text-zinc-300"
               >
-                CONCURRENT THREADS
+                Concurrent threads
               </label>
               <div className="flex items-center gap-2.5">
-                <span className="text-[10px] text-zinc-500 tabular-nums">2 – 32</span>
+                <span className="text-[11px] text-zinc-500 tabular-nums">2 – 32</span>
                 <input
                   id="settings-threads"
                   type="number"
@@ -496,25 +494,21 @@ export function SettingsView({
                       ),
                     }))
                   }
-                  className="bento-input h-8 w-20 px-2.5 text-center text-[11.5px] font-semibold tabular-nums"
+                  className="h-9 w-20 rounded-[10px] bg-white/[0.05] px-3 text-center text-[12.5px] font-semibold text-white tabular-nums focus:bg-white/[0.09] focus:outline-none transition-colors [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                 />
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-2 border-t border-white/[0.08] pt-3.5 tabular-nums">
-              <div className="bento-inner px-3 py-2">
-                <div className="text-[9px] font-semibold uppercase tracking-[0.14em] text-zinc-500">
-                  VERSION
-                </div>
-                <div className="mt-0.5 text-[12px] font-semibold text-white">
+            <div className="grid grid-cols-2 gap-2.5 border-t border-white/[0.06] pt-3.5 tabular-nums">
+              <div className="rounded-[12px] bg-white/[0.035] px-3.5 py-2.5">
+                <div className="text-[10.5px] font-medium text-zinc-500">Version</div>
+                <div className="mt-0.5 text-[12.5px] font-semibold text-white">
                   {appVersion ? `v${appVersion}` : '—'}
                 </div>
               </div>
-              <div className="bento-inner px-3 py-2">
-                <div className="text-[9px] font-semibold uppercase tracking-[0.14em] text-zinc-500">
-                  COMMAND PALETTE
-                </div>
-                <div className="mt-0.5 text-[12px] font-semibold text-white">CTRL + K</div>
+              <div className="rounded-[12px] bg-white/[0.035] px-3.5 py-2.5">
+                <div className="text-[10.5px] font-medium text-zinc-500">Command palette</div>
+                <div className="mt-0.5 text-[12.5px] font-semibold text-white">Ctrl + K</div>
               </div>
             </div>
 

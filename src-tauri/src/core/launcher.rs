@@ -650,6 +650,7 @@ mod tests {
             mod_count: 0,
             signature_pack_id: None,
             total_playtime_secs: 0,
+            java_major_override: None,
         }
     }
 

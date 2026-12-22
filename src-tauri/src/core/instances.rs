@@ -31,6 +31,8 @@ pub struct Instance {
     pub signature_pack_id: Option<String>,
     #[serde(default)]
     pub total_playtime_secs: u64,
+    #[serde(default)]
+    pub java_major_override: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -47,6 +49,8 @@ pub struct CreateInstanceRequest {
     pub height: Option<u32>,
     #[serde(default)]
     pub signature_pack_id: Option<String>,
+    #[serde(default)]
+    pub java_major_override: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -186,6 +190,7 @@ impl InstanceManager {
             mod_count: 0,
             signature_pack_id: req.signature_pack_id,
             total_playtime_secs: 0,
+            java_major_override: req.java_major_override,
         };
 
         let _guard = self.io_lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -421,6 +426,7 @@ mod tests {
                 width: Some(1280),
                 height: Some(720),
                 signature_pack_id: None,
+                java_major_override: None,
             })
             .unwrap();
 

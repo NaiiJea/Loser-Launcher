@@ -278,10 +278,11 @@ pub async fn launch_instance(
                 canonical.to_string_lossy().to_string()
             }
             None => {
+                let target_java_major = inst.java_major_override.unwrap_or(bundle.java_major_version);
                 let java = ensure_java_for_version(
                     &state.http,
                     &state.paths,
-                    bundle.java_major_version,
+                    target_java_major,
                     &p_sink,
                 )
                 .await?;

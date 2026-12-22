@@ -5,11 +5,14 @@
     "tag": "Classic PvP",
     "mc_version": "1.8.9",
     "loader": "ornithe",
+    "java_major": 17,
     "recommended_ram_mb": 2048,
     "mods": [
-      { "slug": "legacy-lwjgl3", "required": true },
-      { "slug": "argentum", "required": false },
-      { "slug": "axolotlclient", "required": true }
+      { "slug": "osl", "required": true },
+      { "slug": "moehreag-legacy-lwjgl3", "required": true },
+      { "slug": "axolotlclient", "required": true },
+      { "slug": "modmenu-ornithe", "required": false },
+      { "slug": "argentum", "required": false }
     ]
   },
   {
@@ -18,16 +21,18 @@
     "tag": "Modern PvP",
     "mc_version": "1.21.11",
     "loader": "fabric",
+    "java_major": 21,
     "recommended_ram_mb": 3072,
     "mods": [
       { "slug": "fabric-api", "required": true },
       { "slug": "sodium", "required": true },
       { "slug": "lithium", "required": true },
+      { "slug": "immediatelyfast", "required": true },
       { "slug": "ferrite-core", "required": true },
-      { "slug": "immediatelyfast", "required": false },
+      { "slug": "axolotlclient", "required": true },
       { "slug": "entityculling", "required": false },
-      { "slug": "sodium-extra", "required": false },
-      { "slug": "axolotlclient", "required": false }
+      { "slug": "raised", "required": false },
+      { "slug": "iris", "required": false }
     ]
   },
   {
@@ -36,19 +41,21 @@
     "tag": "Friends SMP",
     "mc_version": "26.4.1",
     "loader": "fabric",
+    "java_major": 25,
     "recommended_ram_mb": 4096,
     "mods": [
       { "slug": "fabric-api", "required": true },
       { "slug": "sodium", "required": true },
-      { "slug": "lithium", "required": true },
-      { "slug": "ferrite-core", "required": true },
+      { "slug": "lithium", "required": true, "version_pin": "mc26.4-0.27.1-fabric" },
       { "slug": "iris", "required": true },
       { "slug": "simple-voice-chat", "required": true },
+      { "slug": "sound-physics-remastered", "required": false },
+      { "slug": "sodium-dynamic-lights", "required": false },
       { "slug": "sodium-extra", "required": false },
-      { "slug": "reeses-sodium-options", "required": false },
       { "slug": "immediatelyfast", "required": false },
-      { "slug": "dynamic-fps", "required": false },
-      { "slug": "e4mc", "required": false }
+      { "slug": "entityculling", "required": false },
+      { "slug": "companion", "required": false },
+      { "slug": "journeymap", "required": false }
     ]
   },
   {
@@ -57,15 +64,17 @@
     "tag": "Max FPS",
     "mc_version": "26.4.1",
     "loader": "fabric",
+    "java_major": 25,
     "recommended_ram_mb": 2048,
     "mods": [
-      { "slug": "fabric-api", "required": true },
       { "slug": "sodium", "required": true },
-      { "slug": "lithium", "required": true },
-      { "slug": "ferrite-core", "required": true },
+      { "slug": "lithium", "required": true, "version_pin": "mc26.4-0.27.1-fabric" },
+      { "slug": "immediatelyfast", "required": true },
+      { "slug": "entityculling", "required": true },
+      { "slug": "dynamic-fps", "required": false },
       { "slug": "sodium-extra", "required": false },
-      { "slug": "immediatelyfast", "required": false },
-      { "slug": "dynamic-fps", "required": false }
+      { "slug": "ferrite-core", "required": false },
+      { "slug": "fabric-api", "required": false }
     ]
   }
 ]
