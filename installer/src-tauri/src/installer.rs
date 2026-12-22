@@ -13,7 +13,8 @@ use crate::error::InstallerError;
 use crate::github::{build_http_client, fetch_latest_release_info};
 use crate::models::{InstallOptions, InstallResult, ProgressEvent, PROGRESS_EVENT};
 use crate::windows::{
-    create_shortcuts, find_launcher_executable, register_uninstall_entry, write_version_marker,
+    create_shortcuts, find_launcher_executable, has_nsis_uninstaller, register_uninstall_entry,
+    validate_install_dir, write_version_marker,
 };
 
 struct TempFileGuard {
@@ -33,6 +34,26 @@ impl TempFileGuard {
 impl Drop for TempFileGuard {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.path);
+    }
+}
+
+struct TempDirGuard {
+    path: PathBuf,
+}
+
+impl TempDirGuard {
+    fn new(path: PathBuf) -> Self {
+        Self { path }
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
     }
 }
 
@@ -60,6 +81,8 @@ pub async fn install_launcher_impl(
         ));
     }
     let install_dir = PathBuf::from(install_dir_trimmed);
+    validate_install_dir(&install_dir)?;
+    ensure_existing_launcher_not_locked(&install_dir)?;
 
     emit_progress(app, "downloading", 0.0, "Fetching latest release info...");
     let release = fetch_latest_release_info().await?;
@@ -102,7 +125,7 @@ pub async fn install_launcher_impl(
 
     // 3. Install cleanly into install_dir.
     emit_progress(app, "installing", 82.0, "Installing Loser Launcher...");
-    fs::create_dir_all(&install_dir)?;
+    ensure_existing_launcher_not_locked(&install_dir)?;
 
     let lower_name = release.asset_name.to_ascii_lowercase();
     if lower_name.ends_with(".zip") {
@@ -112,6 +135,7 @@ pub async fn install_launcher_impl(
             .await
             .map_err(|e| InstallerError::Archive(format!("Extraction task failed: {e}")))??;
     } else if lower_name.ends_with(".exe") {
+        fs::create_dir_all(&install_dir)?;
         let installer_path = temp_guard.path().to_path_buf();
         let target_dir = install_dir.clone();
         let asset_name = release.asset_name.clone();
@@ -142,8 +166,10 @@ pub async fn install_launcher_impl(
 
     emit_progress(app, "installing", 96.0, "Registering installation...");
     let clean_version = release.tag.trim().trim_start_matches('v').to_string();
-    write_version_marker(&install_dir, &clean_version);
-    register_uninstall_entry(&install_dir, &exe_path, &clean_version)?;
+    if !has_nsis_uninstaller(&install_dir) {
+        write_version_marker(&install_dir, &clean_version);
+        register_uninstall_entry(&install_dir, &exe_path, &clean_version)?;
+    }
 
     // Explicitly clean up the downloaded temp file before signaling completion.
     drop(temp_guard);
@@ -280,7 +306,6 @@ async fn verify_checksum(
 
 fn parse_expected_sha256(content: &str, asset_name: &str) -> Option<String> {
     let target_lower = asset_name.to_ascii_lowercase();
-    let mut fallback: Option<String> = None;
 
     for raw_line in content.lines() {
         let line = raw_line.trim();
@@ -298,11 +323,11 @@ fn parse_expected_sha256(content: &str, asset_name: &str) -> Option<String> {
 
         if let Some(rest) = parts.next() {
             let file_token = rest.trim_start_matches('*').to_ascii_lowercase();
-            if file_token == target_lower || file_token.ends_with(&format!("/{target_lower}")) {
+            if file_token == target_lower
+                || file_token.ends_with(&format!("/{target_lower}"))
+                || file_token.ends_with(&format!("\\{target_lower}"))
+            {
                 return Some(first.to_ascii_lowercase());
-            }
-            if fallback.is_none() {
-                fallback = Some(first.to_ascii_lowercase());
             }
         } else {
             // Single-hash file format.
@@ -310,7 +335,7 @@ fn parse_expected_sha256(content: &str, asset_name: &str) -> Option<String> {
         }
     }
 
-    fallback
+    None
 }
 
 fn is_hex_sha256(s: &str) -> bool {
@@ -333,13 +358,51 @@ fn compute_file_sha256(path: &Path) -> Result<String, InstallerError> {
     Ok(hex::encode(hasher.finalize()))
 }
 
-/// Safely extracts a `.zip` archive into `dest_dir`, guarding against zip-slip path traversal.
+/// Ensures an existing launcher executable in `install_dir` is not currently running or locked.
+fn ensure_existing_launcher_not_locked(install_dir: &Path) -> Result<(), InstallerError> {
+    let Some(existing_exe) = find_launcher_executable(install_dir) else {
+        return Ok(());
+    };
+
+    if let Err(err) = fs::OpenOptions::new().write(true).open(&existing_exe) {
+        let is_locked = err.kind() == io::ErrorKind::PermissionDenied
+            || err.raw_os_error() == Some(32)
+            || err.raw_os_error() == Some(33);
+        if is_locked {
+            return Err(InstallerError::Install(format!(
+                "Loser Launcher is currently running or locked ({}). Please close it and try again.",
+                existing_exe.display()
+            )));
+        }
+        return Err(InstallerError::Install(format!(
+            "Cannot overwrite existing executable {}: {err}",
+            existing_exe.display()
+        )));
+    }
+
+    Ok(())
+}
+
+/// Safely extracts a `.zip` archive into a staging directory, guarding against zip-slip
+/// path traversal, then atomically swaps it into `dest_dir`.
 fn extract_zip_safely(archive_path: &Path, dest_dir: &Path) -> Result<(), InstallerError> {
     let file = File::open(archive_path)?;
     let mut archive = zip::ZipArchive::new(file)
         .map_err(|e| InstallerError::Archive(format!("Invalid zip archive: {e}")))?;
 
-    let canonical_dest = fs::canonicalize(dest_dir)?;
+    let parent_dir = dest_dir.parent().ok_or_else(|| {
+        InstallerError::InvalidPath(format!(
+            "Install directory must have a parent directory: {}",
+            dest_dir.display()
+        ))
+    })?;
+    fs::create_dir_all(parent_dir)?;
+
+    let staging_dir = parent_dir.join(format!(".loser-launcher-staging-{}", Uuid::new_v4()));
+    fs::create_dir_all(&staging_dir)?;
+    let staging_guard = TempDirGuard::new(staging_dir);
+
+    let canonical_staging = fs::canonicalize(staging_guard.path())?;
 
     for i in 0..archive.len() {
         let mut entry = archive
@@ -369,8 +432,8 @@ fn extract_zip_safely(archive_path: &Path, dest_dir: &Path) -> Result<(), Instal
             }
         }
 
-        let out_path = canonical_dest.join(enclosed);
-        if !out_path.starts_with(&canonical_dest) {
+        let out_path = canonical_staging.join(enclosed);
+        if !out_path.starts_with(&canonical_staging) {
             return Err(InstallerError::Archive(format!(
                 "Archive entry escapes target directory: {entry_name}"
             )));
@@ -385,6 +448,29 @@ fn extract_zip_safely(archive_path: &Path, dest_dir: &Path) -> Result<(), Instal
             let mut out_file = File::create(&out_path)?;
             io::copy(&mut entry, &mut out_file)?;
         }
+    }
+
+    // Swap staged directory into dest_dir with rollback on failure.
+    if dest_dir.exists() {
+        let backup_dir = parent_dir.join(format!(".loser-launcher-backup-{}", Uuid::new_v4()));
+        fs::rename(dest_dir, &backup_dir).map_err(|e| {
+            InstallerError::Install(format!(
+                "Could not replace existing installation in {} (ensure Loser Launcher is closed): {e}",
+                dest_dir.display()
+            ))
+        })?;
+
+        if let Err(e) = fs::rename(staging_guard.path(), dest_dir) {
+            let _ = fs::rename(&backup_dir, dest_dir);
+            return Err(InstallerError::Install(format!(
+                "Failed to move extracted files into {}: {e}",
+                dest_dir.display()
+            )));
+        }
+
+        let _ = fs::remove_dir_all(&backup_dir);
+    } else {
+        fs::rename(staging_guard.path(), dest_dir)?;
     }
 
     Ok(())
@@ -432,9 +518,17 @@ fn install_exe_asset(
         }
     }
 
-    // Standalone executable: copy directly into install_dir.
+    // Standalone executable: write to a temporary file in install_dir, then atomically rename into place.
     let target_exe = install_dir.join("loser-launcher.exe");
-    fs::copy(exe_path, &target_exe)?;
+    let tmp_exe = install_dir.join(format!("loser-launcher.{}.tmp", Uuid::new_v4()));
+    let _tmp_guard = TempFileGuard::new(tmp_exe.clone());
+    fs::copy(exe_path, &tmp_exe)?;
+    fs::rename(&tmp_exe, &target_exe).map_err(|e| {
+        InstallerError::Install(format!(
+            "Failed to replace {} (ensure Loser Launcher is closed): {e}",
+            target_exe.display()
+        ))
+    })?;
     Ok(())
 }
 

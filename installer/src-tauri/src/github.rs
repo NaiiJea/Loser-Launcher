@@ -221,15 +221,14 @@ fn find_sha256_asset<'a>(assets: &'a [GitHubAsset], asset_name: &str) -> Option<
             || lower == "sha256sums.txt"
             || lower == "checksums.sha256"
             || lower == "checksums.txt"
-            || lower.ends_with(".sha256")
     })
 }
 
 fn truncate_body(body: &str) -> String {
     let trimmed = body.trim();
-    if trimmed.len() <= 240 {
+    if trimmed.chars().count() <= 240 {
         trimmed.to_string()
     } else {
-        format!("{}...", &trimmed[..240])
+        format!("{}...", trimmed.chars().take(240).collect::<String>())
     }
 }
