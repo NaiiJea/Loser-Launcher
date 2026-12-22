@@ -13,6 +13,7 @@ const FILES = {
   tauriConf: path.join(ROOT, 'src-tauri', 'tauri.conf.json'),
   cargoToml: path.join(ROOT, 'src-tauri', 'Cargo.toml'),
   cargoLock: path.join(ROOT, 'src-tauri', 'Cargo.lock'),
+  tauriTs: path.join(ROOT, 'src', 'lib', 'tauri.ts'),
   changelog: path.join(ROOT, 'CHANGELOG.md'),
 };
 
@@ -57,6 +58,12 @@ function setCargoLockVersion(content, nextVersion) {
   if (!re.test(content)) {
     throw new Error(`Could not locate ${PACKAGE_NAME} package entry in src-tauri/Cargo.lock`);
   }
+  return content.replace(re, `$1${nextVersion}$3`);
+}
+
+function setTauriFallbackVersion(content, nextVersion) {
+  const re = /(const APP_FALLBACK_VERSION\s*=\s*[\s\S]*?:\s*')([^']+)(')/;
+  if (!re.test(content)) return null;
   return content.replace(re, `$1${nextVersion}$3`);
 }
 
@@ -245,6 +252,17 @@ function runBump(args) {
   const cargoLock = fs.readFileSync(FILES.cargoLock, 'utf8');
   fs.writeFileSync(FILES.cargoLock, setCargoLockVersion(cargoLock, next), 'utf8');
 
+  // Update fallback literal in src/lib/tauri.ts if present
+  let updatedTauriTs = false;
+  if (fs.existsSync(FILES.tauriTs)) {
+    const tauriTs = fs.readFileSync(FILES.tauriTs, 'utf8');
+    const nextTauriTs = setTauriFallbackVersion(tauriTs, next);
+    if (nextTauriTs && nextTauriTs !== tauriTs) {
+      fs.writeFileSync(FILES.tauriTs, nextTauriTs, 'utf8');
+      updatedTauriTs = true;
+    }
+  }
+
   // Update CHANGELOG.md if present
   const updatedChangelog = updateChangelog(prev, next);
 
@@ -255,6 +273,7 @@ function runBump(args) {
     'src-tauri/Cargo.toml',
     'src-tauri/Cargo.lock',
   ];
+  if (updatedTauriTs) touched.push('src/lib/tauri.ts');
   if (updatedChangelog) touched.push('CHANGELOG.md');
 
   console.log(`Updated: ${touched.join(', ')}`);
