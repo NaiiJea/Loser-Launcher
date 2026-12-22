@@ -6,27 +6,31 @@ We do not operate any tracking servers or sell or share user data.
 
 ## Local Data Storage
 
-All launcher state is stored locally on your computer inside your operating system's app data directory:
+All launcher state, instances, and managed Java runtimes are stored locally on your computer inside your operating system's app data directory:
 
-- `instances.json` — instance profiles, loader settings, memory limits, and playtime counters.
-- `accounts.json` — local account metadata and Microsoft authentication tokens needed to keep you signed in.
-- `settings.json` — default JVM arguments, memory defaults, download concurrency, and Java path overrides.
+- `instances.json` — instance profiles, loader settings, memory limits, per-instance Java overrides, and playtime counters.
+- `accounts.json` — local account metadata and offline accounts.
+- `msa_accounts.json` — Microsoft authentication metadata and tokens needed to keep you signed in.
+- `settings.json` — default JVM arguments, memory defaults, download concurrency, and global Java path override.
 
 You can delete any of these files at any time to remove the stored data.
 
 ## External Services Contacted
 
-Loser Launcher only connects to external services required to authenticate, download game files, manage mods, or display avatars:
+Loser Launcher only connects to external services required to authenticate, download game files, manage mods, install Java runtimes, or display avatars:
 
 | Service | Purpose |
 | :--- | :--- |
 | **Microsoft / Xbox Live / Minecraft Services** | OAuth device-code authentication, session refresh, and Minecraft ownership verification. |
-| **Mojang Piston / Libraries** | Downloading official Minecraft version manifests, client JARs, libraries, and game assets. |
-| **Modrinth** | Searching and downloading mods and Signature Pack dependencies. |
-| **Eclipse Adoptium** | Downloading managed Temurin Java runtimes when requested. |
+| **Mojang Piston / Libraries / Resources** (`piston-meta.mojang.com`, `libraries.minecraft.net`, `resources.download.minecraft.net`) | Downloading official Minecraft version manifests, client JARs, libraries, and game assets. |
+| **Modrinth** (`api.modrinth.com`, `cdn.modrinth.com`) | Searching and downloading mods and Signature Pack dependencies. |
+| **Eclipse Adoptium** (`api.adoptium.net`) | Downloading managed Temurin Java runtimes when requested. |
+| **Fabric Meta & Maven** (`meta.fabricmc.net`, `maven.fabricmc.net`) | Fetching Fabric loader version metadata and libraries for modded profiles. |
+| **Ornithe Meta & Maven** (`meta.ornithemc.net`, `maven.ornithemc.net`) | Fetching Ornithe loader version metadata and libraries for modded profiles. |
+| **Maven Central** (`repo1.maven.org`) | Downloading supporting Java/logging libraries required by modded profiles. |
 | **mc-heads.net** | Fetching player head avatars for account display. |
-
-In addition, when creating or updating modded profiles, the launcher fetches loader version metadata from **Fabric Meta** (`meta.fabricmc.net`) and **Ornithe Meta** (`meta.ornithemc.net`).
+| **Google Fonts** (`fonts.googleapis.com`, `fonts.gstatic.com`) | Loading the UI font (`Inter`). |
+| **GitHub Releases API** (`api.github.com` / `github.com/NaiiJea/Loser-Launcher/releases`) | Contacted by the Windows bootstrapper (`LoserLauncherSetup.exe`) to discover and download the latest launcher release. |
 
 ## Third-Party Policies
 
