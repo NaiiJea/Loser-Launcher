@@ -7,7 +7,7 @@
 A lightweight, open-source desktop launcher for Minecraft: Java Edition.
 
 [![Release](https://img.shields.io/github/v/release/NaiiJea/Loser-Launcher?include_prereleases&style=flat-square&color=18181b)](https://github.com/NaiiJea/Loser-Launcher/releases)
-[![License](https://img.shields.io/badge/license-MPL--2.0-18181b?style=flat-square)](LICENSE)
+[![License](https://img.shields.io/badge/license-GPL--3.0-18181b?style=flat-square)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%20x64%20%7C%20Linux-18181b?style=flat-square)](https://github.com/NaiiJea/Loser-Launcher/releases)
 [![Tauri v2](https://img.shields.io/badge/Tauri-v2-24C8D8?style=flat-square&logo=tauri&logoColor=white)](https://tauri.app/)
 
@@ -72,7 +72,7 @@ npm run tauri build
 
 ## Attribution & License
 
-Loser Launcher is licensed under the [Mozilla Public License 2.0 (MPL-2.0)](LICENSE).
+Loser Launcher is licensed under the [GNU General Public License v3.0 (GPL‑3.0)](LICENSE).
 
 Built with and powered by:
 - [Tauri](https://tauri.app/) & [Rust](https://www.rust-lang.org/)

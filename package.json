@@ -2,7 +2,7 @@
   "name": "loser-launcher",
   "private": true,
   "version": "1.0.0-beta.6",
-  "license": "MPL-2.0",
+  "license": "GPL-3.0-only",
   "type": "module",
   "scripts": {
     "dev": "vite",
