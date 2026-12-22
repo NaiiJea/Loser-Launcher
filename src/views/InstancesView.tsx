@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowUpDown,
   FolderOpen,
   Layers,
   Package,
@@ -8,6 +9,7 @@ import {
   Search,
   SlidersHorizontal,
   Trash2,
+  X,
 } from 'lucide-react';
 import { api, formatPlaytime } from '../lib/tauri';
 import { getVersionBanner } from '../lib/versionBanners';
@@ -26,6 +28,25 @@ interface InstancesViewProps {
   onLaunch: (id: string) => void;
   onInstancesChanged?: () => void;
   onNotify?: (msg: string, type?: 'info' | 'error') => void;
+}
+
+type InstanceSortKey = 'lastPlayed' | 'playtime' | 'mcVersion';
+
+function parseTimestamp(value: string | null): number {
+  if (!value) return -Infinity;
+  const ts = Date.parse(value);
+  return Number.isNaN(ts) ? -Infinity : ts;
+}
+
+function compareMcVersionsDesc(a: string, b: string): number {
+  const partsA = a.split(/[^0-9]+/).filter(Boolean).map(Number);
+  const partsB = b.split(/[^0-9]+/).filter(Boolean).map(Number);
+  const len = Math.max(partsA.length, partsB.length);
+  for (let i = 0; i < len; i += 1) {
+    const diff = (partsB[i] ?? 0) - (partsA[i] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return b.localeCompare(a, undefined, { numeric: true });
 }
 
 function formatBytes(bytes: number): string {
@@ -48,6 +69,7 @@ export function InstancesView({
   onNotify,
 }: InstancesViewProps) {
   const [query, setQuery] = useState('');
+  const [sortBy, setSortBy] = useState<InstanceSortKey>('lastPlayed');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [mods, setMods] = useState<InstalledMod[]>([]);
   const [loadingMods, setLoadingMods] = useState(false);
@@ -91,14 +113,31 @@ export function InstancesView({
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return instances;
-    return instances.filter(
-      (i) =>
-        i.name.toLowerCase().includes(q) ||
-        i.mcVersion.toLowerCase().includes(q) ||
-        i.loader.toLowerCase().includes(q)
-    );
-  }, [instances, query]);
+    const matched = q
+      ? instances.filter(
+          (i) =>
+            i.name.toLowerCase().includes(q) ||
+            i.mcVersion.toLowerCase().includes(q) ||
+            i.loader.toLowerCase().includes(q)
+        )
+      : [...instances];
+
+    matched.sort((a, b) => {
+      if (sortBy === 'lastPlayed') {
+        const diff = parseTimestamp(b.lastPlayed) - parseTimestamp(a.lastPlayed);
+        if (diff !== 0) return diff;
+      } else if (sortBy === 'playtime') {
+        const diff = (b.totalPlaytimeSecs ?? 0) - (a.totalPlaytimeSecs ?? 0);
+        if (diff !== 0) return diff;
+      } else if (sortBy === 'mcVersion') {
+        const diff = compareMcVersionsDesc(a.mcVersion, b.mcVersion);
+        if (diff !== 0) return diff;
+      }
+      return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+    });
+
+    return matched;
+  }, [instances, query, sortBy]);
 
   const busy = launchState.state === 'Downloading' || launchState.state === 'Running';
   const confirming = selectedInstance ? confirmDeleteId === selectedInstance.id : false;
@@ -137,7 +176,7 @@ export function InstancesView({
             </span>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <div className="relative">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
               <input
@@ -145,8 +184,33 @@ export function InstancesView({
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Search profiles"
-                className="bento-input h-8 w-[170px] sm:w-[210px] pl-8 pr-2.5 text-[12px]"
+                aria-label="Search profiles"
+                className="bento-input h-8 w-[160px] sm:w-[195px] pl-8 pr-7 text-[12px]"
               />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => setQuery('')}
+                  aria-label="Clear search"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-white transition-colors cursor-pointer"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+
+            <div className="relative">
+              <ArrowUpDown className="pointer-events-none absolute left-2.5 top-1/2 h-3 w-3 -translate-y-1/2 text-zinc-500" />
+              <select
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as InstanceSortKey)}
+                aria-label="Sort profiles"
+                className="bento-input h-8 appearance-none pl-7 pr-6 text-[12px] cursor-pointer"
+              >
+                <option value="lastPlayed">Last Played</option>
+                <option value="playtime">Playtime</option>
+                <option value="mcVersion">MC Version</option>
+              </select>
             </div>
 
             <button
