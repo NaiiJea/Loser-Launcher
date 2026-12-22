@@ -1,8 +1,10 @@
+use std::path::{Path, PathBuf};
+
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::core::paths::AppPaths;
-use crate::error::LauncherResult;
+use crate::error::{LauncherError, LauncherResult};
 
 pub const DEFAULT_JVM_ARGS: &str =
     "-XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=200 -XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC";
@@ -57,6 +59,32 @@ impl Default for LauncherSettings {
     }
 }
 
+pub fn validate_java_path_override(raw_path: &str) -> LauncherResult<PathBuf> {
+    let trimmed = raw_path.trim();
+    if trimmed.is_empty() {
+        return Err(LauncherError::InvalidInput(
+            "Java executable path cannot be empty.".into(),
+        ));
+    }
+    if trimmed.contains(['\0', '\r', '\n']) {
+        return Err(LauncherError::InvalidInput(
+            "Java executable path cannot contain newline or NUL characters.".into(),
+        ));
+    }
+    let path = Path::new(trimmed);
+    if !path.exists() {
+        return Err(LauncherError::Java(format!(
+            "Configured Java executable was not found at '{trimmed}'. Update the Java path in Settings or switch back to Auto."
+        )));
+    }
+    if path.is_dir() {
+        return Err(LauncherError::Java(format!(
+            "Configured Java path '{trimmed}' is a directory, not a Java executable. Select bin/java or bin/java.exe."
+        )));
+    }
+    Ok(path.to_path_buf())
+}
+
 pub fn sanitize_settings(settings: &LauncherSettings) -> LauncherSettings {
     let min_ram = settings.default_ram_min_mb.clamp(512, 32768);
     LauncherSettings {
@@ -91,6 +119,23 @@ pub fn save_settings(
     settings: &LauncherSettings,
 ) -> LauncherResult<LauncherSettings> {
     let sanitized = sanitize_settings(settings);
+    if sanitized.default_jvm_args.contains(['\0', '\r', '\n']) {
+        return Err(LauncherError::InvalidInput(
+            "Default JVM arguments cannot contain newline or NUL characters.".into(),
+        ));
+    }
+    if let Some(java_path) = sanitized.java_path_override.as_deref() {
+        if java_path.contains(['\0', '\r', '\n']) {
+            return Err(LauncherError::InvalidInput(
+                "Java path override cannot contain newline or NUL characters.".into(),
+            ));
+        }
+        if Path::new(java_path).is_dir() {
+            return Err(LauncherError::InvalidInput(format!(
+                "Java path override '{java_path}' is a directory. Select the java executable (e.g. bin/java or bin/java.exe)."
+            )));
+        }
+    }
     let target = paths.settings_file();
     if let Some(parent) = target.parent() {
         std::fs::create_dir_all(parent)?;
@@ -191,5 +236,62 @@ mod tests {
         assert_eq!(loaded.max_concurrent_downloads, 12);
         assert_eq!(loaded.java_path_override, None);
         assert!(loaded.discord_rpc_enabled);
+    }
+
+    #[test]
+    fn validates_java_path_override_errors_and_existing_file() {
+        let tmp = tempdir().unwrap();
+        let java_file = tmp.path().join("java");
+        std::fs::write(&java_file, "stub").unwrap();
+
+        assert!(validate_java_path_override("   ").is_err());
+        assert!(validate_java_path_override("C:\\Java\\java.exe\n--bad").is_err());
+
+        let missing = tmp.path().join("missing-java");
+        let missing_err = validate_java_path_override(&missing.to_string_lossy())
+            .unwrap_err()
+            .to_string();
+        assert!(missing_err.contains("not found"));
+
+        let dir_err = validate_java_path_override(&tmp.path().to_string_lossy())
+            .unwrap_err()
+            .to_string();
+        assert!(dir_err.contains("directory"));
+
+        let validated = validate_java_path_override(&java_file.to_string_lossy()).unwrap();
+        assert_eq!(validated, java_file);
+    }
+
+    #[test]
+    fn save_settings_rejects_invalid_control_chars_and_directory_java_override() {
+        let tmp = tempdir().unwrap();
+        let paths = AppPaths::with_base(tmp.path().to_path_buf()).unwrap();
+
+        let bad_jvm = save_settings(
+            &paths,
+            &LauncherSettings {
+                default_jvm_args: "-XX:+UseG1GC\n-Xmx4G".into(),
+                ..LauncherSettings::default()
+            },
+        );
+        assert!(bad_jvm.is_err());
+
+        let bad_java_ctrl = save_settings(
+            &paths,
+            &LauncherSettings {
+                java_path_override: Some("/usr/bin/java\0bad".into()),
+                ..LauncherSettings::default()
+            },
+        );
+        assert!(bad_java_ctrl.is_err());
+
+        let bad_java_dir = save_settings(
+            &paths,
+            &LauncherSettings {
+                java_path_override: Some(tmp.path().to_string_lossy().to_string()),
+                ..LauncherSettings::default()
+            },
+        );
+        assert!(bad_java_dir.is_err());
     }
 }

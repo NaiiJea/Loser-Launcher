@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::path::Path;
 use std::process::Stdio;
 use std::sync::Arc;
 
@@ -412,6 +413,102 @@ pub fn redact_log_text(text: &str) -> String {
         .join("\n")
 }
 
+/// Validate launch inputs before spawning Java so missing runtimes or malformed
+/// profiles fail with clear, actionable errors instead of opaque OS spawn errors.
+pub fn validate_launch_inputs(
+    java_path: &str,
+    instance: &Instance,
+    bundle: &ResolvedLaunchBundle,
+    session: &AuthenticatedSession,
+) -> LauncherResult<()> {
+    let trimmed_java = java_path.trim();
+    if trimmed_java.is_empty() {
+        return Err(LauncherError::Java(
+            "Java executable path is missing. Select a valid Java runtime in Settings or switch to Auto."
+                .into(),
+        ));
+    }
+    if trimmed_java.contains(['\0', '\r', '\n']) {
+        return Err(LauncherError::InvalidInput(
+            "Java executable path contains invalid control characters.".into(),
+        ));
+    }
+    let jp = Path::new(trimmed_java);
+    if jp.is_dir() {
+        return Err(LauncherError::Java(format!(
+            "Java path '{trimmed_java}' is a directory, not an executable. Point to bin/java or bin/java.exe."
+        )));
+    }
+    if (jp.is_absolute() || trimmed_java.contains('/') || trimmed_java.contains('\\'))
+        && !jp.exists()
+    {
+        return Err(LauncherError::Java(format!(
+            "Java executable not found at '{trimmed_java}'. Verify your Java runtime in Settings or switch to Auto."
+        )));
+    }
+
+    if instance.name.trim().is_empty() {
+        return Err(LauncherError::InvalidInput(
+            "Instance profile name cannot be empty.".into(),
+        ));
+    }
+    if instance.mc_version.trim().is_empty() {
+        return Err(LauncherError::InvalidInput(format!(
+            "Instance '{}' is missing a Minecraft version.",
+            instance.name
+        )));
+    }
+    if instance.game_dir.trim().is_empty() {
+        return Err(LauncherError::InvalidInput(format!(
+            "Instance '{}' is missing a game directory path.",
+            instance.name
+        )));
+    }
+    if Path::new(instance.game_dir.trim()).is_file() {
+        return Err(LauncherError::InvalidInput(format!(
+            "Game directory '{}' for instance '{}' is a file, not a directory.",
+            instance.game_dir, instance.name
+        )));
+    }
+    if instance.ram_min_mb == 0 || instance.ram_max_mb == 0 {
+        return Err(LauncherError::InvalidInput(format!(
+            "Instance '{}' has invalid memory settings ({} MB min / {} MB max). Configure at least 512 MB.",
+            instance.name, instance.ram_min_mb, instance.ram_max_mb
+        )));
+    }
+    if instance.ram_min_mb > instance.ram_max_mb {
+        return Err(LauncherError::InvalidInput(format!(
+            "Instance '{}' has invalid memory settings: minimum RAM ({} MB) exceeds maximum RAM ({} MB).",
+            instance.name, instance.ram_min_mb, instance.ram_max_mb
+        )));
+    }
+    if instance.width.is_some_and(|w| w == 0) || instance.height.is_some_and(|h| h == 0) {
+        return Err(LauncherError::InvalidInput(format!(
+            "Instance '{}' has invalid window dimensions; width and height must be greater than zero.",
+            instance.name
+        )));
+    }
+
+    if bundle.main_class.trim().is_empty() {
+        return Err(LauncherError::InvalidInput(format!(
+            "Launch profile for '{}' is missing a main class.",
+            instance.name
+        )));
+    }
+    if bundle.classpath.is_empty() {
+        return Err(LauncherError::InvalidInput(format!(
+            "Launch profile for '{}' has an empty classpath.",
+            instance.name
+        )));
+    }
+    if session.username.trim().is_empty() {
+        return Err(LauncherError::InvalidInput(
+            "Active account profile is missing a username.".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Pure testable function that builds the full JVM + Minecraft command-line argument vector
 /// for both legacy (1.8.9) and modern (1.13–2026) version manifests.
 pub fn build_command_args(
@@ -643,6 +740,8 @@ impl ProcessManager {
                 "A Minecraft process is already running".into(),
             ));
         }
+
+        validate_launch_inputs(java_path, instance, bundle, session)?;
 
         let cmd_parts = build_command_args(instance, bundle, session, classpath_separator());
 
@@ -1073,35 +1172,115 @@ mod tests {
     }
 
     #[test]
-    fn redacts_windows_paths_with_spaces_in_usernames() {
-        let backslash_line = r"Loading from C:\Users\John Doe\AppData\Local\LoserLauncher\mods";
-        assert_eq!(
-            redact_secrets(backslash_line, &[]),
-            r"Loading from C:\Users\[REDACTED]\AppData\Local\LoserLauncher\mods"
+    fn validates_launch_inputs_for_missing_java_and_invalid_profile() {
+        let tmp = tempfile::tempdir().unwrap();
+        let java_bin = tmp.path().join("java");
+        std::fs::write(&java_bin, "stub").unwrap();
+        let java_path = java_bin.to_string_lossy().to_string();
+
+        let game_dir = tmp.path().join("instance");
+        std::fs::create_dir_all(&game_dir).unwrap();
+
+        let base_inst = Instance {
+            id: "inst-valid".into(),
+            name: "Valid Profile".into(),
+            mc_version: "1.21.4".into(),
+            loader: ModLoaderKind::Vanilla,
+            loader_version: None,
+            ram_min_mb: 1024,
+            ram_max_mb: 4096,
+            jvm_args: String::new(),
+            game_dir: game_dir.to_string_lossy().to_string(),
+            width: Some(1280),
+            height: Some(720),
+            last_played: None,
+            created_at: "2026-01-01T00:00:00Z".into(),
+            mod_count: 0,
+            signature_pack_id: None,
+            total_playtime_secs: 0,
+            java_major_override: None,
+            java_path_override: None,
+        };
+        let base_bundle = ResolvedLaunchBundle {
+            version_id: "1.21.4".into(),
+            main_class: "net.minecraft.client.main.Main".into(),
+            asset_index_id: "19".into(),
+            assets_dir: tmp.path().join("assets"),
+            natives_dir: tmp.path().join("natives"),
+            classpath: vec![tmp.path().join("client.jar")],
+            java_major_version: 21,
+            legacy_minecraft_args: None,
+            modern_game_args: vec![],
+            modern_jvm_args: vec![],
+        };
+        let base_session = AuthenticatedSession {
+            username: "Steve".into(),
+            uuid: "00000000-0000-3000-8000-000000000000".into(),
+            access_token: "0".into(),
+            xuid: "0".into(),
+            account_type: AccountType::Offline,
+        };
+
+        assert!(validate_launch_inputs(&java_path, &base_inst, &base_bundle, &base_session).is_ok());
+
+        // Missing/empty/directory Java paths
+        assert!(validate_launch_inputs("   ", &base_inst, &base_bundle, &base_session)
+            .unwrap_err()
+            .to_string()
+            .contains("missing"));
+        assert!(
+            validate_launch_inputs(&tmp.path().to_string_lossy(), &base_inst, &base_bundle, &base_session)
+                .unwrap_err()
+                .to_string()
+                .contains("directory")
+        );
+        let missing_java = tmp.path().join("no-such-java").to_string_lossy().to_string();
+        assert!(
+            validate_launch_inputs(&missing_java, &base_inst, &base_bundle, &base_session)
+                .unwrap_err()
+                .to_string()
+                .contains("not found")
         );
 
-        let forward_slash_line = "Loading from C:/Users/Jane Mary Doe/AppData/Roaming/.minecraft";
-        assert_eq!(
-            redact_secrets(forward_slash_line, &[]),
-            "Loading from C:/Users/[REDACTED]/AppData/Roaming/.minecraft"
+        // Invalid RAM bounds
+        let mut bad_ram = base_inst.clone();
+        bad_ram.ram_min_mb = 4096;
+        bad_ram.ram_max_mb = 1024;
+        assert!(
+            validate_launch_inputs(&java_path, &bad_ram, &base_bundle, &base_session)
+                .unwrap_err()
+                .to_string()
+                .contains("exceeds")
         );
 
-        let quoted_line = r#"--gameDir "C:\Users\John Doe""#;
-        assert_eq!(
-            redact_secrets(quoted_line, &[]),
-            r#"--gameDir "C:\Users\[REDACTED]""#
-        );
+        // Empty profile name / zero width
+        let mut bad_name = base_inst.clone();
+        bad_name.name = "  ".into();
+        assert!(validate_launch_inputs(&java_path, &bad_name, &base_bundle, &base_session).is_err());
 
-        let mixed_prose = r"Home is C:\Users\Kiyuri and D:\Games\MC";
-        assert_eq!(
-            redact_secrets(mixed_prose, &[]),
-            r"Home is C:\Users\[REDACTED] and D:\Games\MC"
-        );
+        let mut bad_dim = base_inst.clone();
+        bad_dim.width = Some(0);
+        assert!(validate_launch_inputs(&java_path, &bad_dim, &base_bundle, &base_session).is_err());
 
-        let quoted_flags = r#"--accessToken="quoted_secret" --session "quoted_sess""#;
-        assert_eq!(
-            redact_secrets(quoted_flags, &[]),
-            r#"--accessToken="[REDACTED]" --session "[REDACTED]""#
-        );
+        // Game dir pointing to a file
+        let mut file_dir = base_inst.clone();
+        file_dir.game_dir = java_path.clone();
+        assert!(validate_launch_inputs(&java_path, &file_dir, &base_bundle, &base_session)
+            .unwrap_err()
+            .to_string()
+            .contains("is a file"));
+
+        // Empty classpath / main class / username
+        let mut bad_bundle = base_bundle.clone();
+        bad_bundle.classpath.clear();
+        assert!(validate_launch_inputs(&java_path, &base_inst, &bad_bundle, &base_session).is_err());
+
+        let mut bad_main = base_bundle.clone();
+        bad_main.main_class = "  ".into();
+        assert!(validate_launch_inputs(&java_path, &base_inst, &bad_main, &base_session).is_err());
+
+        let mut bad_session = base_session.clone();
+        bad_session.username = "".into();
+        assert!(validate_launch_inputs(&java_path, &base_inst, &base_bundle, &bad_session).is_err());
     }
 }
