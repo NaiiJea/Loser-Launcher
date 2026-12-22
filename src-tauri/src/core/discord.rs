@@ -47,8 +47,8 @@ impl DiscordPresence {
 
     pub fn summary(&self) -> String {
         match self {
-            Self::Idle { .. } => "In den Menüs".to_string(),
-            Self::Playing { instance_name, .. } => format!("Spielt {instance_name}"),
+            Self::Idle { .. } => "In the menus".to_string(),
+            Self::Playing { instance_name, .. } => format!("Playing {instance_name}"),
         }
     }
 }
@@ -101,7 +101,7 @@ pub fn build_handshake_payload(client_id: &str) -> String {
 pub fn build_activity_payload(presence: &DiscordPresence, pid: u32, nonce: &str) -> String {
     let activity = match presence {
         DiscordPresence::Idle { started_at } => json!({
-            "details": "In den Menüs",
+            "details": "In the menus",
             "timestamps": {
                 "start": started_at,
             },
@@ -118,7 +118,7 @@ pub fn build_activity_payload(presence: &DiscordPresence, pid: u32, nonce: &str)
                 format!("{loader} · MC {mc_version}")
             };
             json!({
-                "details": format!("Spielt {instance_name}"),
+                "details": format!("Playing {instance_name}"),
                 "state": state_text,
                 "timestamps": {
                     "start": started_at,
@@ -477,7 +477,7 @@ mod tests {
             serde_json::from_str(&build_activity_payload(&idle, 42, "n1")).unwrap();
         assert_eq!(idle_json["cmd"], "SET_ACTIVITY");
         assert_eq!(idle_json["args"]["pid"], 42);
-        assert_eq!(idle_json["args"]["activity"]["details"], "In den Menüs");
+        assert_eq!(idle_json["args"]["activity"]["details"], "In the menus");
         assert_eq!(idle_json["args"]["activity"]["timestamps"]["start"], 1000);
         assert!(idle_json["args"]["activity"].get("state").is_none());
 
@@ -491,7 +491,7 @@ mod tests {
             serde_json::from_str(&build_activity_payload(&playing, 99, "n2")).unwrap();
         assert_eq!(
             play_json["args"]["activity"]["details"],
-            "Spielt Daily Driver"
+            "Playing Daily Driver"
         );
         assert_eq!(play_json["args"]["activity"]["state"], "Fabric · MC 1.21.4");
         assert_eq!(play_json["args"]["activity"]["timestamps"]["start"], 2000);
