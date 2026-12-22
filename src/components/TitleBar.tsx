@@ -90,15 +90,21 @@ export function TitleBar({
           : 'bg-[#050505]/75 backdrop-blur-xl border-b border-white/[0.06]'
       }`}
     >
-      {/* Left: LOSER wordmark + subtle live activity pill */}
+      {/* Left: Custom LL monogram + LOSER wordmark + subtle live activity pill */}
       <div data-tauri-drag-region className="flex min-w-0 flex-1 items-center gap-3">
         <button
           type="button"
           onClick={() => onSelectTab('home')}
-          className="text-[13px] font-extrabold uppercase tracking-[0.26em] text-white hover:text-zinc-200 transition-colors cursor-pointer whitespace-nowrap"
+          className="flex items-center gap-2 text-[13px] font-extrabold uppercase tracking-[0.26em] text-white hover:text-zinc-200 transition-colors cursor-pointer whitespace-nowrap"
           aria-label="Go to Play"
         >
-          LOSER
+          <img
+            src="/ll-logo.png"
+            alt="Loser Launcher"
+            draggable={false}
+            className="h-[18px] w-auto shrink-0 object-contain pointer-events-none"
+          />
+          <span>LOSER</span>
         </button>
 
         {showStatusPill && (
