@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::process::Stdio;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use chrono::Local;
@@ -71,14 +72,20 @@ fn redact_flag_values(input: &str, flag: &str) -> String {
             break;
         }
         let val_rest = &out[val_start..];
+        if val_rest.starts_with("[REDACTED]") {
+            search_from = val_start + "[REDACTED]".len();
+            continue;
+        }
         let val_len = val_rest
-            .find(|c: char| c.is_whitespace() || c == '"' || c == '\'' || c == ',')
+            .find(|c: char| {
+                c.is_whitespace() || matches!(c, '"' | '\'' | ',' | ';' | '}' | ']' | ')')
+            })
             .unwrap_or(val_rest.len());
-        if val_len > 0 && &out[val_start..val_start + val_len] != "[REDACTED]" {
+        if val_len > 0 {
             out.replace_range(val_start..val_start + val_len, "[REDACTED]");
             search_from = val_start + "[REDACTED]".len();
         } else {
-            search_from = val_start + val_len;
+            search_from = val_start;
         }
     }
     out
@@ -95,19 +102,31 @@ fn redact_bearer_tokens(input: &str) -> String {
         let after = search_from + rel + "bearer ".len();
         let rest = &out[after..];
         let ws_len = rest.len() - rest.trim_start().len();
-        let val_start = after + ws_len;
+        let mut val_start = after + ws_len;
+        if val_start >= out.len() {
+            break;
+        }
+        if out[val_start..].starts_with('"') || out[val_start..].starts_with('\'') {
+            val_start += 1;
+        }
         if val_start >= out.len() {
             break;
         }
         let val_rest = &out[val_start..];
+        if val_rest.starts_with("[REDACTED]") {
+            search_from = val_start + "[REDACTED]".len();
+            continue;
+        }
         let val_len = val_rest
-            .find(|c: char| c.is_whitespace() || c == '"' || c == '\'' || c == ',')
+            .find(|c: char| {
+                c.is_whitespace() || matches!(c, '"' | '\'' | ',' | ';' | '}' | ']' | ')')
+            })
             .unwrap_or(val_rest.len());
-        if val_len > 0 && &out[val_start..val_start + val_len] != "[REDACTED]" {
+        if val_len > 0 {
             out.replace_range(val_start..val_start + val_len, "[REDACTED]");
             search_from = val_start + "[REDACTED]".len();
         } else {
-            search_from = val_start + val_len;
+            search_from = val_start;
         }
     }
     out
@@ -644,7 +663,8 @@ fn now_ts() -> String {
 pub struct ProcessManager {
     state: Arc<Mutex<LaunchState>>,
     console_history: Arc<Mutex<Vec<ConsoleLogEvent>>>,
-    child: Arc<Mutex<Option<Child>>>,
+    child: Arc<Mutex<Option<(u64, Child)>>>,
+    next_launch_id: AtomicU64,
 }
 
 impl Default for ProcessManager {
@@ -659,6 +679,7 @@ impl ProcessManager {
             state: Arc::new(Mutex::new(LaunchState::default())),
             console_history: Arc::new(Mutex::new(Vec::new())),
             child: Arc::new(Mutex::new(None)),
+            next_launch_id: AtomicU64::new(0),
         }
     }
 
@@ -770,7 +791,8 @@ impl ProcessManager {
 
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
-        *self.child.lock().await = Some(child);
+        let launch_id = self.next_launch_id.fetch_add(1, Ordering::Relaxed) + 1;
+        *self.child.lock().await = Some((launch_id, child));
 
         let mode_label = match session.account_type {
             AccountType::Microsoft => "Online (msa)",
@@ -878,7 +900,7 @@ impl ProcessManager {
                 let wait_outcome = {
                     let mut guard = child_arc.lock().await;
                     match guard.as_mut() {
-                        Some(c) => match c.try_wait() {
+                        Some((id, c)) if *id == launch_id => match c.try_wait() {
                             Ok(Some(status)) => {
                                 *guard = None;
                                 Some(Ok(status))
@@ -889,7 +911,7 @@ impl ProcessManager {
                                 Some(Err(err))
                             }
                         },
-                        None => return,
+                        _ => return,
                     }
                 };
 
@@ -971,7 +993,7 @@ impl ProcessManager {
         state_sink: &StateSink,
     ) -> LauncherResult<()> {
         let mut child_opt = self.child.lock().await.take();
-        if let Some(mut child) = child_opt.take() {
+        if let Some((_, mut child)) = child_opt.take() {
             let _ = child.kill().await;
             let _ = child.wait().await;
             let next = LaunchState {
@@ -1169,6 +1191,21 @@ mod tests {
 
         let clean = "[Render thread/INFO]: Setting user: Steve";
         assert_eq!(redact_secrets(clean, &[secret]), clean);
+
+        let quoted_bearer = r#"Header: Authorization: Bearer "secret_quoted_123""#;
+        assert_eq!(
+            redact_secrets(quoted_bearer, &[]),
+            r#"Header: Authorization: Bearer "[REDACTED]""#
+        );
+
+        let bracketed_flag = "[--accessToken secret_abc]";
+        assert_eq!(
+            redact_secrets(bracketed_flag, &[]),
+            "[--accessToken [REDACTED]]"
+        );
+
+        let already_redacted = r#"Authorization: Bearer "[REDACTED]""#;
+        assert_eq!(redact_secrets(already_redacted, &[]), already_redacted);
     }
 
     #[test]

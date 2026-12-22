@@ -224,7 +224,10 @@ impl DiscordIpcConnection {
 
         // Read handshake response frame so Discord accepts subsequent SET_ACTIVITY frames.
         let mut conn = Self { stream };
-        let _ = conn.read_frame()?;
+        let (op, body) = conn.read_frame()?;
+        if op == OP_CLOSE {
+            return Err(format!("Discord closed IPC during handshake: {body}"));
+        }
         Ok(conn)
     }
 
@@ -255,7 +258,10 @@ impl DiscordIpcConnection {
             .write_all(&frame)
             .map_err(|e| format!("Failed to send Discord activity: {e}"))?;
         let _ = self.stream.flush();
-        let _ = self.read_frame();
+        let (op, body) = self.read_frame()?;
+        if op == OP_CLOSE {
+            return Err(format!("Discord closed IPC connection: {body}"));
+        }
         Ok(())
     }
 
@@ -626,5 +632,62 @@ mod tests {
         assert!(recorded
             .iter()
             .any(|s| !s.enabled && !s.connected && s.presence == "Disabled"));
+    }
+
+    struct MockTransport {
+        read_buf: std::io::Cursor<Vec<u8>>,
+        written: Vec<u8>,
+    }
+
+    impl Read for MockTransport {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            self.read_buf.read(buf)
+        }
+    }
+
+    impl Write for MockTransport {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.written.extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn send_activity_detects_close_eof_and_valid_frame() {
+        let idle = DiscordPresence::Idle { started_at: 123 };
+
+        // Peer responds with OP_CLOSE
+        let close_frame = encode_frame(OP_CLOSE, r#"{"code":1000,"message":"bye"}"#);
+        let mut close_conn = DiscordIpcConnection {
+            stream: Box::new(MockTransport {
+                read_buf: std::io::Cursor::new(close_frame),
+                written: Vec::new(),
+            }),
+        };
+        let err = close_conn.send_activity(&idle).unwrap_err();
+        assert!(err.contains("closed IPC"));
+
+        // Peer closes pipe (EOF)
+        let mut eof_conn = DiscordIpcConnection {
+            stream: Box::new(MockTransport {
+                read_buf: std::io::Cursor::new(Vec::new()),
+                written: Vec::new(),
+            }),
+        };
+        assert!(eof_conn.send_activity(&idle).is_err());
+
+        // Peer responds with valid OP_FRAME
+        let ok_frame = encode_frame(OP_FRAME, r#"{"cmd":"SET_ACTIVITY","evt":null}"#);
+        let mut ok_conn = DiscordIpcConnection {
+            stream: Box::new(MockTransport {
+                read_buf: std::io::Cursor::new(ok_frame),
+                written: Vec::new(),
+            }),
+        };
+        assert!(ok_conn.send_activity(&idle).is_ok());
     }
 }

@@ -838,14 +838,10 @@ export const api = {
     };
 
     if (isTauriRuntime()) {
-      try {
-        return await invoke<ExportConsoleLogResult | null>('export_console_logs', {
-          content: redacted,
-          defaultFileName: fileName,
-        });
-      } catch {
-        return triggerBrowserDownload();
-      }
+      return invoke<ExportConsoleLogResult | null>('export_console_logs', {
+        content: redacted,
+        defaultFileName: fileName,
+      });
     }
 
     return triggerBrowserDownload();
