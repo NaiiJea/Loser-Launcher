@@ -106,8 +106,211 @@ fn redact_bearer_tokens(input: &str) -> String {
     out
 }
 
-/// Redact sensitive secrets (access tokens, `--accessToken`, and `Bearer` headers)
-/// from log lines before storing or streaming them.
+fn redact_key_value_tokens(input: &str) -> String {
+    const KEYS: &[&str] = &[
+        "access_token",
+        "accesstoken",
+        "refresh_token",
+        "refreshtoken",
+        "id_token",
+        "x-access-token",
+    ];
+    let mut out = input.to_string();
+    for key in KEYS {
+        let mut search_from = 0usize;
+        loop {
+            let lower = out[search_from..].to_ascii_lowercase();
+            let Some(rel) = lower.find(key) else {
+                break;
+            };
+            let key_start = search_from + rel;
+            let key_end = key_start + key.len();
+            // Ensure key is not part of a longer identifier
+            let prev_is_ident = out[..key_start]
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
+            if prev_is_ident {
+                search_from = key_end;
+                continue;
+            }
+            let rest = &out[key_end..];
+            let mut cursor = key_end;
+            // Allow optional closing quote (JSON: "access_token": "...")
+            if rest.starts_with('"') || rest.starts_with('\'') {
+                cursor += 1;
+            }
+            let after_quote = &out[cursor..];
+            let ws1 = after_quote.len() - after_quote.trim_start().len();
+            cursor += ws1;
+            let sep_rest = &out[cursor..];
+            if !sep_rest.starts_with('=') && !sep_rest.starts_with(':') {
+                search_from = key_end;
+                continue;
+            }
+            cursor += 1;
+            let after_sep = &out[cursor..];
+            let ws2 = after_sep.len() - after_sep.trim_start().len();
+            cursor += ws2;
+            if out[cursor..].starts_with('"') || out[cursor..].starts_with('\'') {
+                cursor += 1;
+            }
+            if cursor >= out.len() {
+                break;
+            }
+            let val_rest = &out[cursor..];
+            if val_rest.starts_with("[REDACTED]") {
+                search_from = cursor + "[REDACTED]".len();
+                continue;
+            }
+            let val_len = val_rest
+                .find(|c: char| {
+                    c.is_whitespace() || matches!(c, '"' | '\'' | ',' | ';' | '&' | '}' | ']' | ')')
+                })
+                .unwrap_or(val_rest.len());
+            if val_len > 0 {
+                out.replace_range(cursor..cursor + val_len, "[REDACTED]");
+                search_from = cursor + "[REDACTED]".len();
+            } else {
+                search_from = cursor;
+            }
+        }
+    }
+    out
+}
+
+fn redact_token_colon_values(input: &str) -> String {
+    let mut out = input.to_string();
+    let mut search_from = 0usize;
+    loop {
+        let lower = out[search_from..].to_ascii_lowercase();
+        let Some(rel) = lower.find("token:") else {
+            break;
+        };
+        let start = search_from + rel;
+        let prev_is_ident = out[..start]
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
+        if prev_is_ident {
+            search_from = start + "token:".len();
+            continue;
+        }
+        let val_start = start + "token:".len();
+        if val_start >= out.len() {
+            break;
+        }
+        let val_rest = &out[val_start..];
+        if val_rest.starts_with("[REDACTED]") {
+            search_from = val_start + "[REDACTED]".len();
+            continue;
+        }
+        let val_len = val_rest
+            .find(|c: char| {
+                c.is_whitespace() || matches!(c, ':' | '"' | '\'' | ',' | ';' | '&' | '}' | ']')
+            })
+            .unwrap_or(val_rest.len());
+        if val_len > 0 {
+            out.replace_range(val_start..val_start + val_len, "[REDACTED]");
+            search_from = val_start + "[REDACTED]".len();
+        } else {
+            search_from = val_start;
+        }
+    }
+    out
+}
+
+fn is_jwt_char(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'-' || b == b'_'
+}
+
+fn redact_jwt_tokens(input: &str) -> String {
+    let mut out = input.to_string();
+    let mut search_from = 0usize;
+    while let Some(rel) = out[search_from..].find("eyJ") {
+        let start = search_from + rel;
+        let bytes = out.as_bytes();
+        let mut i = start;
+        let mut dots = 0usize;
+        let mut seg_len = 0usize;
+        let mut seg_lens = [0usize; 3];
+        while i < bytes.len() {
+            let b = bytes[i];
+            if is_jwt_char(b) {
+                seg_len += 1;
+                i += 1;
+            } else if b == b'.' && dots < 2 && seg_len >= 6 {
+                seg_lens[dots] = seg_len;
+                dots += 1;
+                seg_len = 0;
+                i += 1;
+            } else {
+                break;
+            }
+        }
+        if dots == 2 && seg_len >= 6 && seg_lens[0] >= 6 && seg_lens[1] >= 6 {
+            out.replace_range(start..i, "[REDACTED]");
+            search_from = start + "[REDACTED]".len();
+        } else {
+            search_from = start + 3;
+        }
+    }
+    out
+}
+
+fn redact_path_segment_after(input: &str, prefix: &str, case_insensitive: bool) -> String {
+    let mut out = input.to_string();
+    let mut search_from = 0usize;
+    loop {
+        let rel = if case_insensitive {
+            out[search_from..]
+                .to_ascii_lowercase()
+                .find(&prefix.to_ascii_lowercase())
+        } else {
+            out[search_from..].find(prefix)
+        };
+        let Some(rel) = rel else {
+            break;
+        };
+        let prefix_start = search_from + rel;
+        let val_start = prefix_start + prefix.len();
+        if val_start >= out.len() {
+            break;
+        }
+        let val_rest = &out[val_start..];
+        if val_rest.starts_with("[REDACTED]") {
+            search_from = val_start + "[REDACTED]".len();
+            continue;
+        }
+        let val_len = val_rest
+            .find(|c: char| {
+                c.is_whitespace()
+                    || matches!(c, '/' | '\\' | '"' | '\'' | ',' | ';' | ':' | ')' | ']' | '}')
+            })
+            .unwrap_or(val_rest.len());
+        if val_len > 0 {
+            out.replace_range(val_start..val_start + val_len, "[REDACTED]");
+            search_from = val_start + "[REDACTED]".len();
+        } else {
+            search_from = val_start;
+        }
+    }
+    out
+}
+
+fn redact_sensitive_paths(input: &str) -> String {
+    let mut out = input.to_string();
+    // Windows user profile paths: C:\Users\<name>\... and C:/Users/<name>/...
+    out = redact_path_segment_after(&out, ":\\Users\\", true);
+    out = redact_path_segment_after(&out, ":/Users/", true);
+    // macOS and Linux home directories
+    out = redact_path_segment_after(&out, "/Users/", false);
+    out = redact_path_segment_after(&out, "/home/", false);
+    out
+}
+
+/// Redact sensitive secrets (access tokens, `--accessToken`, `Bearer` headers,
+/// JWTs, and user home paths) from log lines before storing, copying, or exporting.
 pub fn redact_secrets(line: &str, secrets: &[String]) -> String {
     let mut out = line.to_string();
     for secret in secrets {
@@ -116,8 +319,21 @@ pub fn redact_secrets(line: &str, secrets: &[String]) -> String {
         }
     }
     out = redact_flag_values(&out, "--accessToken");
+    out = redact_flag_values(&out, "--session");
     out = redact_bearer_tokens(&out);
+    out = redact_key_value_tokens(&out);
+    out = redact_token_colon_values(&out);
+    out = redact_jwt_tokens(&out);
+    out = redact_sensitive_paths(&out);
     out
+}
+
+/// Redact a multi-line console log payload line-by-line before exporting.
+pub fn redact_log_text(text: &str) -> String {
+    text.split('\n')
+        .map(|line| redact_secrets(line, &[]))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Pure testable function that builds the full JVM + Minecraft command-line argument vector
@@ -758,6 +974,22 @@ mod tests {
         assert_eq!(
             redact_secrets(bearer_line, &[]),
             "Header: Authorization: Bearer [REDACTED], status=401"
+        );
+
+        let kv_line = r#"{"access_token": "tok_secret_12345", "refreshToken": "ref_999"}"#;
+        assert_eq!(
+            redact_secrets(kv_line, &[]),
+            r#"{"access_token": "[REDACTED]", "refreshToken": "[REDACTED]"}"#
+        );
+
+        let jwt_line = "Payload eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c done";
+        assert_eq!(redact_secrets(jwt_line, &[]), "Payload [REDACTED] done");
+
+        let paths_line =
+            r"Using Java at C:\Users\Kiyuri\AppData\Local\LoserLauncher and /home/alice/.minecraft and /Users/bob/Library";
+        assert_eq!(
+            redact_secrets(paths_line, &[]),
+            r"Using Java at C:\Users\[REDACTED]\AppData\Local\LoserLauncher and /home/[REDACTED]/.minecraft and /Users/[REDACTED]/Library"
         );
 
         let clean = "[Render thread/INFO]: Setting user: Steve";

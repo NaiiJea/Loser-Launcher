@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Copy, Check, Search, Trash2, Play, Terminal } from 'lucide-react';
+import { Copy, Check, Download, Search, Trash2, Play, Terminal } from 'lucide-react';
+import { buildConsoleExportFilename, formatConsoleLogsForExport } from '../lib/consoleLogs';
+import { api } from '../lib/tauri';
 import type { ConsoleLogEvent, Instance, LaunchState, LogLevel } from '../types/launcher';
 
 interface ConsolePanelProps {
@@ -34,14 +36,21 @@ export function ConsolePanel({
   const [filterLevel, setFilterLevel] = useState<'ALL' | LogLevel>('ALL');
   const [search, setSearch] = useState('');
   const [autoScroll, setAutoScroll] = useState(true);
-  const [copied, setCopied] = useState(false);
+  const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'error'>('idle');
+  const [exportStatus, setExportStatus] = useState<'idle' | 'exporting' | 'exported' | 'error'>(
+    'idle'
+  );
   const bottomRef = useRef<HTMLDivElement>(null);
   const copyTimerRef = useRef<number | null>(null);
+  const exportTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     return () => {
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
+      }
+      if (exportTimerRef.current !== null) {
+        window.clearTimeout(exportTimerRef.current);
       }
     };
   }, []);
@@ -62,20 +71,61 @@ export function ConsolePanel({
   }, [filtered.length, autoScroll]);
 
   const handleCopy = async () => {
-    const text = filtered.map((l) => `[${l.timestamp}] [${l.level}] ${l.line}`).join('\n');
+    if (filtered.length === 0) return;
+    const text = formatConsoleLogsForExport(filtered);
+    let ok = false;
     try {
       await navigator.clipboard.writeText(text);
-      setCopied(true);
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current);
-      }
-      copyTimerRef.current = window.setTimeout(() => {
-        setCopied(false);
-        copyTimerRef.current = null;
-      }, 1500);
+      ok = true;
     } catch {
-      // Ignore clipboard failures
+      try {
+        const textarea = document.createElement('textarea');
+        textarea.value = text;
+        textarea.setAttribute('readonly', '');
+        textarea.style.position = 'fixed';
+        textarea.style.opacity = '0';
+        document.body.appendChild(textarea);
+        textarea.select();
+        ok = document.execCommand('copy');
+        document.body.removeChild(textarea);
+      } catch {
+        ok = false;
+      }
     }
+
+    setCopyStatus(ok ? 'copied' : 'error');
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = window.setTimeout(() => {
+      setCopyStatus('idle');
+      copyTimerRef.current = null;
+    }, 1800);
+  };
+
+  const handleExport = async () => {
+    if (filtered.length === 0 || exportStatus === 'exporting') return;
+    setExportStatus('exporting');
+    const text = formatConsoleLogsForExport(filtered);
+    const defaultName = buildConsoleExportFilename(selectedInstance?.name);
+    try {
+      const result = await api.exportConsoleLogs(text, defaultName);
+      if (result === null) {
+        setExportStatus('idle');
+        return;
+      }
+      setExportStatus('exported');
+    } catch {
+      setExportStatus('error');
+    }
+
+    if (exportTimerRef.current !== null) {
+      window.clearTimeout(exportTimerRef.current);
+    }
+    exportTimerRef.current = window.setTimeout(() => {
+      setExportStatus('idle');
+      exportTimerRef.current = null;
+    }, 2000);
   };
 
   const canQuickLaunch =
@@ -129,10 +179,56 @@ export function ConsolePanel({
           <button
             type="button"
             onClick={handleCopy}
-            className="inline-flex items-center gap-1.5 rounded-[8px] bg-white/[0.04] px-2.5 py-1 text-[11px] font-medium text-zinc-300 hover:bg-white/[0.09] hover:text-white transition-colors cursor-pointer"
+            disabled={filtered.length === 0}
+            title="Copy filtered logs to clipboard (sensitive data redacted)"
+            className={`inline-flex items-center gap-1.5 rounded-[8px] px-2.5 py-1 text-[11px] font-medium transition-colors ${
+              filtered.length === 0
+                ? 'bg-white/[0.02] text-zinc-600 cursor-not-allowed'
+                : copyStatus === 'copied'
+                  ? 'bg-emerald-500/15 text-emerald-300 cursor-pointer'
+                  : copyStatus === 'error'
+                    ? 'bg-red-500/15 text-red-300 cursor-pointer'
+                    : 'bg-white/[0.04] text-zinc-300 hover:bg-white/[0.09] hover:text-white cursor-pointer'
+            }`}
           >
-            {copied ? <Check className="h-3 w-3 text-white" /> : <Copy className="h-3 w-3" />}
-            {copied ? 'Copied' : 'Copy'}
+            {copyStatus === 'copied' ? (
+              <Check className="h-3 w-3" />
+            ) : (
+              <Copy className="h-3 w-3" />
+            )}
+            {copyStatus === 'copied'
+              ? 'Copied'
+              : copyStatus === 'error'
+                ? 'Copy failed'
+                : 'Copy Log'}
+          </button>
+          <button
+            type="button"
+            onClick={handleExport}
+            disabled={filtered.length === 0 || exportStatus === 'exporting'}
+            title="Export filtered logs as .log/.txt (sensitive data redacted)"
+            className={`inline-flex items-center gap-1.5 rounded-[8px] px-2.5 py-1 text-[11px] font-medium transition-colors ${
+              filtered.length === 0
+                ? 'bg-white/[0.02] text-zinc-600 cursor-not-allowed'
+                : exportStatus === 'exported'
+                  ? 'bg-emerald-500/15 text-emerald-300 cursor-pointer'
+                  : exportStatus === 'error'
+                    ? 'bg-red-500/15 text-red-300 cursor-pointer'
+                    : 'bg-white/[0.04] text-zinc-300 hover:bg-white/[0.09] hover:text-white cursor-pointer'
+            }`}
+          >
+            {exportStatus === 'exported' ? (
+              <Check className="h-3 w-3" />
+            ) : (
+              <Download className="h-3 w-3" />
+            )}
+            {exportStatus === 'exporting'
+              ? 'Exporting…'
+              : exportStatus === 'exported'
+                ? 'Exported'
+                : exportStatus === 'error'
+                  ? 'Export failed'
+                  : 'Export Log'}
           </button>
           <button
             type="button"
