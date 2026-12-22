@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
-import { X, Search, Loader2 } from 'lucide-react';
+import { X, Search, Loader2, Trash2 } from 'lucide-react';
 import { api } from '../lib/tauri';
 import { JavaRuntimeSelector } from './JavaRuntimeSelector';
 import type {
   CreateInstanceRequest,
   Instance,
+  InstanceDiskUsage,
   JavaInstallation,
   LauncherSettings,
   LoaderVersionInfo,
@@ -55,6 +56,13 @@ function parsePositiveInt(value: string): number | null {
   return parsed;
 }
 
+function formatDiskBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
 function expectedJavaForInstance(
   mcVersion: string,
   loader: ModLoaderKind,
@@ -98,6 +106,10 @@ export function InstanceModal({
   const [loadingLoaderVersions, setLoadingLoaderVersions] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [diskUsage, setDiskUsage] = useState<InstanceDiskUsage | null>(null);
+  const [loadingDisk, setLoadingDisk] = useState(false);
+  const [cleaningDisk, setCleaningDisk] = useState(false);
+  const [cleanupMessage, setCleanupMessage] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -126,8 +138,26 @@ export function InstanceModal({
       setJavaPathOverride(null);
     }
     setVersionQuery('');
+    setDiskUsage(null);
+    setCleanupMessage(null);
     setLoadingVersions(true);
     let cancelled = false;
+    if (editing) {
+      setLoadingDisk(true);
+      api
+        .instanceDiskCleanup(editing.id, false)
+        .then((usage) => {
+          if (!cancelled) setDiskUsage(usage);
+        })
+        .catch(() => {
+          if (!cancelled) setDiskUsage(null);
+        })
+        .finally(() => {
+          if (!cancelled) setLoadingDisk(false);
+        });
+    } else {
+      setLoadingDisk(false);
+    }
     api
       .detectJavaInstallations()
       .then((list) => {
@@ -253,6 +283,30 @@ export function InstanceModal({
       setSaving(false);
     }
   };
+
+  const handleCleanDisk = async () => {
+    if (!editing || cleaningDisk) return;
+    setCleaningDisk(true);
+    setCleanupMessage(null);
+    setError(null);
+    try {
+      const updated = await api.instanceDiskCleanup(editing.id, true);
+      setDiskUsage(updated);
+      setCleanupMessage(
+        updated.cleanedBytes > 0
+          ? `Freed ${formatDiskBytes(updated.cleanedBytes)}`
+          : 'Already clean'
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setCleaningDisk(false);
+    }
+  };
+
+  const reclaimableBytes = diskUsage
+    ? diskUsage.cacheBytes + diskUsage.logsBytes + diskUsage.crashReportsBytes
+    : 0;
 
   return (
     <div
@@ -531,6 +585,47 @@ export function InstanceModal({
               className="bento-input w-full px-3 py-2 font-mono-code text-[11px] resize-none"
             />
           </div>
+
+          {editing && (
+            <div className="bento-inner flex flex-wrap items-center justify-between gap-2 px-3 py-2.5">
+              <div className="min-w-0">
+                <div className="font-mono-code text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-400">
+                  STORAGE &amp; CACHE
+                </div>
+                <div className="mt-0.5 text-[11px] text-zinc-300 tabular-nums">
+                  {loadingDisk ? (
+                    'Calculating…'
+                  ) : diskUsage ? (
+                    <>
+                      <span>{formatDiskBytes(diskUsage.totalBytes)} total</span>
+                      <span className="text-zinc-500">
+                        {' '}
+                        · {formatDiskBytes(reclaimableBytes)} cache/logs
+                      </span>
+                      {cleanupMessage && (
+                        <span className="text-[#34d399]"> · {cleanupMessage}</span>
+                      )}
+                    </>
+                  ) : (
+                    <span className="text-zinc-500">Unavailable</span>
+                  )}
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={loadingDisk || cleaningDisk || !diskUsage || reclaimableBytes === 0}
+                onClick={handleCleanDisk}
+                className="bento-btn-ghost inline-flex h-8 shrink-0 items-center gap-1.5 px-3 font-mono-code text-[10px] font-semibold uppercase tracking-wider disabled:opacity-45 cursor-pointer"
+              >
+                {cleaningDisk ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <Trash2 className="h-3 w-3" />
+                )}
+                Clean Cache &amp; Logs
+              </button>
+            </div>
+          )}
 
           <div className="flex items-center justify-end gap-2 border-t border-white/[0.08] pt-3">
             <button

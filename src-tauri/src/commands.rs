@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::Local;
+use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_opener::OpenerExt;
 
@@ -185,6 +186,143 @@ pub async fn delete_instance(
         ));
     }
     state.instances.delete(&instance_id)
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstanceDiskUsage {
+    pub total_bytes: u64,
+    pub cache_bytes: u64,
+    pub logs_bytes: u64,
+    pub crash_reports_bytes: u64,
+    pub cleaned_bytes: u64,
+}
+
+const INSTANCE_CACHE_SUBDIRS: &[&str] = &[".cache", "cache", ".mixin.out", ".fabric/remappedJars"];
+
+fn dir_size_recursive(path: &Path) -> u64 {
+    let mut total = 0u64;
+    let Ok(entries) = std::fs::read_dir(path) else {
+        return 0;
+    };
+    for entry in entries.flatten() {
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if file_type.is_symlink() {
+            continue;
+        }
+        let child = entry.path();
+        if file_type.is_dir() {
+            total = total.saturating_add(dir_size_recursive(&child));
+        } else if file_type.is_file() {
+            if let Ok(meta) = entry.metadata() {
+                total = total.saturating_add(meta.len());
+            }
+        }
+    }
+    total
+}
+
+fn clear_dir_contents(path: &Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(path) else {
+        return 0;
+    };
+    let mut freed = 0u64;
+    for entry in entries.flatten() {
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if file_type.is_symlink() {
+            continue;
+        }
+        let child = entry.path();
+        if file_type.is_dir() {
+            let size = dir_size_recursive(&child);
+            if std::fs::remove_dir_all(&child).is_ok() {
+                freed = freed.saturating_add(size);
+            }
+        } else if file_type.is_file() {
+            let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+            if std::fs::remove_file(&child).is_ok() {
+                freed = freed.saturating_add(size);
+            }
+        }
+    }
+    freed
+}
+
+fn compute_instance_disk_usage(game_dir: &Path, clean: bool) -> InstanceDiskUsage {
+    let mut cleaned_bytes = 0u64;
+    if clean {
+        for rel in ["logs", "crash-reports"] {
+            cleaned_bytes = cleaned_bytes.saturating_add(clear_dir_contents(&game_dir.join(rel)));
+        }
+        for rel in INSTANCE_CACHE_SUBDIRS {
+            cleaned_bytes = cleaned_bytes.saturating_add(clear_dir_contents(&game_dir.join(rel)));
+        }
+    }
+
+    let logs_bytes = dir_size_recursive(&game_dir.join("logs"));
+    let crash_reports_bytes = dir_size_recursive(&game_dir.join("crash-reports"));
+    let cache_bytes = INSTANCE_CACHE_SUBDIRS
+        .iter()
+        .fold(0u64, |acc, rel| acc.saturating_add(dir_size_recursive(&game_dir.join(rel))));
+    let total_bytes = dir_size_recursive(game_dir);
+
+    InstanceDiskUsage {
+        total_bytes,
+        cache_bytes,
+        logs_bytes,
+        crash_reports_bytes,
+        cleaned_bytes,
+    }
+}
+
+#[tauri::command]
+pub async fn instance_disk_cleanup(
+    state: State<'_, AppState>,
+    instance_id: String,
+    clean: bool,
+) -> LauncherResult<InstanceDiskUsage> {
+    if clean {
+        let current = state.process.get_state().await;
+        if matches!(
+            current.state,
+            LaunchStateKind::Running | LaunchStateKind::Downloading
+        ) && current.instance_id.as_deref() == Some(instance_id.as_str())
+        {
+            return Err(LauncherError::Process(
+                "Cannot clean cache or logs while this instance is running or downloading.".into(),
+            ));
+        }
+    }
+    let inst = state.instances.get(&instance_id)?;
+    let game_dir = PathBuf::from(&inst.game_dir);
+    let allowed_root = state.paths.instances_root();
+    if !game_dir.exists() {
+        return Ok(InstanceDiskUsage {
+            total_bytes: 0,
+            cache_bytes: 0,
+            logs_bytes: 0,
+            crash_reports_bytes: 0,
+            cleaned_bytes: 0,
+        });
+    }
+    if !allowed_root.exists() {
+        std::fs::create_dir_all(&allowed_root)?;
+    }
+    let canonical_dir = std::fs::canonicalize(&game_dir)?;
+    let canonical_root = std::fs::canonicalize(&allowed_root)?;
+    if !canonical_dir.starts_with(&canonical_root) {
+        return Err(LauncherError::InvalidInput(
+            "Directory is outside the allowed instances folder.".into(),
+        ));
+    }
+
+    tokio::task::spawn_blocking(move || compute_instance_disk_usage(&canonical_dir, clean))
+        .await
+        .map_err(|e| LauncherError::Process(format!("Disk usage task failed: {e}")))
 }
 
 #[tauri::command]
@@ -866,5 +1004,37 @@ mod tests {
         assert!(!saved.contains("Kiyuri"));
         assert!(saved.contains("Bearer [REDACTED]"));
         assert!(saved.contains(r"C:\Users\[REDACTED]\jdk\bin\java.exe"));
+    }
+
+    #[test]
+    fn cleans_only_ephemeral_instance_dirs() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("logs")).unwrap();
+        std::fs::create_dir_all(root.join("crash-reports")).unwrap();
+        std::fs::create_dir_all(root.join(".cache/sub")).unwrap();
+        std::fs::create_dir_all(root.join("config")).unwrap();
+        std::fs::create_dir_all(root.join("saves/world")).unwrap();
+
+        std::fs::write(root.join("logs/latest.log"), vec![b'a'; 128]).unwrap();
+        std::fs::write(root.join("crash-reports/crash.txt"), vec![b'b'; 64]).unwrap();
+        std::fs::write(root.join(".cache/sub/item.bin"), vec![b'c'; 256]).unwrap();
+        std::fs::write(root.join("config/options.toml"), b"keep=true").unwrap();
+        std::fs::write(root.join("saves/world/level.dat"), b"world").unwrap();
+
+        let before = compute_instance_disk_usage(root, false);
+        assert_eq!(before.logs_bytes, 128);
+        assert_eq!(before.crash_reports_bytes, 64);
+        assert_eq!(before.cache_bytes, 256);
+        assert_eq!(before.cleaned_bytes, 0);
+        assert!(before.total_bytes >= 128 + 64 + 256);
+
+        let after = compute_instance_disk_usage(root, true);
+        assert_eq!(after.logs_bytes, 0);
+        assert_eq!(after.crash_reports_bytes, 0);
+        assert_eq!(after.cache_bytes, 0);
+        assert_eq!(after.cleaned_bytes, 128 + 64 + 256);
+        assert!(root.join("config/options.toml").exists());
+        assert!(root.join("saves/world/level.dat").exists());
     }
 }

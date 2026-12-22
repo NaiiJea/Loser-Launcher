@@ -14,6 +14,7 @@ import type {
   InstalledMod,
   InstallSignaturePackResult,
   Instance,
+  InstanceDiskUsage,
   JavaInstallation,
   LauncherSettings,
   LaunchState,
@@ -583,6 +584,28 @@ export const api = {
       line: `[Mock] Would open gameDir for instance "${instanceId}" in your OS file manager.`,
       timestamp: nowTime(),
     });
+  },
+
+  async instanceDiskCleanup(instanceId: string, clean = false): Promise<InstanceDiskUsage> {
+    if (isTauriRuntime()) {
+      return invoke<InstanceDiskUsage>('instance_disk_cleanup', { instanceId, clean });
+    }
+    if (clean) {
+      return {
+        totalBytes: 184 * 1024 * 1024,
+        cacheBytes: 0,
+        logsBytes: 0,
+        crashReportsBytes: 0,
+        cleanedBytes: 14 * 1024 * 1024,
+      };
+    }
+    return {
+      totalBytes: 198 * 1024 * 1024,
+      cacheBytes: 10 * 1024 * 1024,
+      logsBytes: 3 * 1024 * 1024,
+      crashReportsBytes: 1 * 1024 * 1024,
+      cleanedBytes: 0,
+    };
   },
 
   // Versions

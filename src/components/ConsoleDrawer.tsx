@@ -1,5 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Copy, Check, Download, Search, Trash2, Play, Terminal, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  Copy,
+  Check,
+  Download,
+  Search,
+  Trash2,
+  Play,
+  Terminal,
+  X,
+} from 'lucide-react';
 import {
   buildConsoleExportFilename,
   capConsoleLogs,
@@ -19,6 +29,51 @@ interface ConsolePanelProps {
   onFilterLevelChange?: (level: ConsoleFilterLevel) => void;
   onLaunch?: (id: string) => void;
   onClear: () => void;
+}
+
+interface CrashDiagnostic {
+  id: 'java-mismatch' | 'out-of-memory' | 'missing-mod';
+  title: string;
+  hint: string;
+}
+
+const DIAGNOSTIC_RULES: Array<{
+  id: CrashDiagnostic['id'];
+  title: string;
+  hint: string;
+  pattern: RegExp;
+}> = [
+  {
+    id: 'java-mismatch',
+    title: 'Java Version Mismatch',
+    hint: 'This instance may be using an incompatible Java runtime. Check Java settings in Edit Profile.',
+    pattern:
+      /UnsupportedClassVersionError|compiled by a more recent version of the Java Runtime|Incompatible Java|unsupported class file major version/i,
+  },
+  {
+    id: 'out-of-memory',
+    title: 'Out of Memory',
+    hint: 'The game ran out of heap space. Try increasing Max RAM in Edit Profile.',
+    pattern:
+      /java\.lang\.OutOfMemoryError|Java heap space|GC overhead limit exceeded|exit code (?:137|-805306369)/i,
+  },
+  {
+    id: 'missing-mod',
+    title: 'Missing Mod or Dependency',
+    hint: 'A required mod, library, or loader dependency appears missing or incompatible.',
+    pattern:
+      /Mod resolution failed|Missing or unsupported mandatory dependencies|Incompatible mod set|java\.lang\.NoClassDefFoundError|java\.lang\.ClassNotFoundException|requires version/i,
+  },
+];
+
+function detectCrashDiagnostics(logs: ConsoleLogEvent[]): CrashDiagnostic[] {
+  const found: CrashDiagnostic[] = [];
+  for (const rule of DIAGNOSTIC_RULES) {
+    if (logs.some((entry) => rule.pattern.test(entry.line))) {
+      found.push({ id: rule.id, title: rule.title, hint: rule.hint });
+    }
+  }
+  return found;
 }
 
 const LEVEL_STYLES: Record<LogLevel, string> = {
@@ -55,6 +110,7 @@ export function ConsolePanel({
   };
   const [search, setSearch] = useState('');
   const [autoScroll, setAutoScroll] = useState(true);
+  const [dismissedDiagnostics, setDismissedDiagnostics] = useState<string>('');
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'error'>('idle');
   const [exportStatus, setExportStatus] = useState<'idle' | 'exporting' | 'exported' | 'error'>(
     'idle'
@@ -79,6 +135,9 @@ export function ConsolePanel({
 
   const cappedLogs = useMemo(() => capConsoleLogs(logs), [logs]);
   const counts = useMemo(() => countConsoleLogsByLevel(cappedLogs), [cappedLogs]);
+  const diagnostics = useMemo(() => detectCrashDiagnostics(cappedLogs), [cappedLogs]);
+  const diagnosticKey = diagnostics.map((d) => d.id).join(',');
+  const showDiagnostics = diagnostics.length > 0 && dismissedDiagnostics !== diagnosticKey;
   const filtered = useMemo(
     () => filterConsoleLogs(cappedLogs, activeFilterLevel, search),
     [cappedLogs, activeFilterLevel, search]
@@ -282,6 +341,33 @@ export function ConsolePanel({
           </button>
         </div>
       </div>
+
+      {showDiagnostics && (
+        <div
+          role="status"
+          className="flex shrink-0 items-start justify-between gap-3 border-b border-amber-500/25 bg-amber-500/[0.08] px-4 py-2 text-[11.5px]"
+        >
+          <div className="flex min-w-0 items-start gap-2">
+            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#fbbf24]" />
+            <div className="min-w-0 space-y-0.5">
+              {diagnostics.map((diag) => (
+                <div key={diag.id} className="leading-snug">
+                  <span className="font-semibold text-amber-200">{diag.title}:</span>{' '}
+                  <span className="text-zinc-300">{diag.hint}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setDismissedDiagnostics(diagnosticKey)}
+            aria-label="Dismiss diagnostic hints"
+            className="shrink-0 rounded-[6px] p-0.5 text-zinc-400 hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
 
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3 text-[11.5px] leading-[1.65] tabular-nums">
         {filtered.length === 0 ? (
