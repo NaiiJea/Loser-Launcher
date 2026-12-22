@@ -3,7 +3,7 @@ name = "loser-launcher"
 version = "1.0.0-beta.6"
 description = "Fast, lightweight, cross-platform Minecraft: Java Edition launcher"
 authors = ["Loser Launcher Contributors"]
-license = "MPL-2.0"
+license = "GPL-3.0-only"
 edition = "2021"
 
 [lib]
