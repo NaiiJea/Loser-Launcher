@@ -22,6 +22,7 @@ pub fn run() {
             commands::create_instance,
             commands::update_instance,
             commands::delete_instance,
+            commands::instance_disk_cleanup,
             commands::open_instance_folder,
             commands::open_external_url,
             commands::get_minecraft_versions,

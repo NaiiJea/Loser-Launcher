@@ -151,6 +151,14 @@ export interface InstalledMod {
   displayName: string;
 }
 
+export interface InstanceDiskUsage {
+  totalBytes: number;
+  cacheBytes: number;
+  logsBytes: number;
+  crashReportsBytes: number;
+  cleanedBytes: number;
+}
+
 export interface LauncherSettings {
   defaultRamMinMb: number;
   defaultRamMaxMb: number;
