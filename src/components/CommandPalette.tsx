@@ -41,10 +41,11 @@ interface PaletteItem {
   run: () => void;
 }
 
+const SHOW_SIGNATURE_PACKS_IN_PALETTE = true;
+
 const NAV_ENTRIES: Array<{ id: NavTab; label: string; icon: typeof Play }> = [
   { id: 'home', label: 'PLAY', icon: Play },
   { id: 'instances', label: 'PROFILES', icon: Layers },
-  { id: 'packs', label: 'PACKS', icon: Boxes },
   { id: 'mods', label: 'MODS', icon: Package },
   { id: 'console', label: 'CONSOLE', icon: Terminal },
   { id: 'settings', label: 'SETTINGS', icon: Settings },
@@ -155,24 +156,38 @@ export function CommandPalette({
       });
     }
 
-    for (const pack of packs) {
-      const installed = instances.find((i) => i.signaturePackId === pack.id);
+    if (SHOW_SIGNATURE_PACKS_IN_PALETTE) {
       list.push({
-        id: `pack-${pack.id}`,
-        group: 'PACKS',
-        label: pack.name,
-        meta: `${pack.mcVersion} · ${pack.loader.toUpperCase()} · ${installed ? 'PLAY' : 'INSTALL'}`,
-        icon: installed ? Play : Download,
+        id: 'nav-packs',
+        group: 'NAV',
+        label: 'SIGNATURE PACKS',
+        meta: activeTab === 'packs' ? 'ACTIVE' : 'SECONDARY',
+        icon: Boxes,
         run: () => {
+          onSelectTab('packs');
           onClose();
-          if (installed) {
-            onLaunchInstance(installed.id);
-          } else {
-            onSelectTab('packs');
-            onInstallPack(pack);
-          }
         },
       });
+
+      for (const pack of packs) {
+        const installed = instances.find((i) => i.signaturePackId === pack.id);
+        list.push({
+          id: `pack-${pack.id}`,
+          group: 'PACKS',
+          label: pack.name,
+          meta: `${pack.mcVersion} · ${pack.loader.toUpperCase()} · ${installed ? 'PLAY' : 'INSTALL'}`,
+          icon: installed ? Play : Download,
+          run: () => {
+            onClose();
+            if (installed) {
+              onLaunchInstance(installed.id);
+            } else {
+              onSelectTab('packs');
+              onInstallPack(pack);
+            }
+          },
+        });
+      }
     }
 
     const q = query.trim().toLowerCase();
@@ -247,7 +262,7 @@ export function CommandPalette({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="SEARCH COMMANDS, PROFILES, PACKS"
+            placeholder="SEARCH COMMANDS, PROFILES"
             className="w-full bg-transparent text-[12.5px] font-medium text-white placeholder:text-zinc-500 focus:outline-none"
           />
           <button
