@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { api } from '../lib/tauri';
 import { BentoCard } from '../components/BentoCard';
+import { JavaRuntimeSelector } from '../components/JavaRuntimeSelector';
 import { AccountBadge, PlayerAvatar } from '../components/Sidebar';
 import { MicrosoftMark } from '../components/MicrosoftLoginModal';
 import type {
@@ -165,7 +166,6 @@ export function SettingsView({
   };
 
   const activeAccount = accounts.find((a) => a.isActive) ?? null;
-  const javaMode = draft.javaPathOverride !== null ? 'manual' : 'auto';
 
   return (
     <div className="flex h-full w-full flex-col gap-3 overflow-hidden">
@@ -365,104 +365,96 @@ export function SettingsView({
               <h2 className="text-[13px] font-semibold tracking-tight text-zinc-200">
                 Java Runtimes
               </h2>
-              <div className="flex items-center gap-0.5 rounded-[10px] bg-white/[0.04] p-0.5">
-                {(['auto', 'manual'] as const).map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    onClick={() =>
-                      setDraft((d) => ({
-                        ...d,
-                        javaPathOverride: m === 'auto' ? null : (d.javaPathOverride ?? ''),
-                      }))
-                    }
-                    className={`rounded-[8px] px-2.5 py-0.5 text-[10.5px] font-medium capitalize transition-colors cursor-pointer ${
-                      javaMode === m
-                        ? 'bg-white text-[#070709] font-semibold'
-                        : 'text-zinc-500 hover:text-zinc-200'
-                    }`}
-                  >
-                    {m}
-                  </button>
-                ))}
-              </div>
+              <button
+                type="button"
+                onClick={scanJava}
+                disabled={javaScanning}
+                className="inline-flex h-7 items-center gap-1.5 rounded-[8px] bg-white/[0.04] px-2.5 text-[11px] font-medium text-zinc-300 hover:bg-white/[0.1] hover:text-white transition-colors cursor-pointer"
+                aria-label="Rescan Java"
+              >
+                <RefreshCw className={`h-3 w-3 ${javaScanning ? 'animate-spin' : ''}`} />
+                Scan
+              </button>
             </div>
 
-            {javaMode === 'manual' ? (
-              <input
-                type="text"
-                value={draft.javaPathOverride ?? ''}
-                onChange={(e) =>
-                  setDraft((d) => ({ ...d, javaPathOverride: e.target.value }))
+            <div className="shrink-0">
+              <JavaRuntimeSelector
+                value={draft.javaPathOverride}
+                onChange={(nextPath) =>
+                  setDraft((d) => ({ ...d, javaPathOverride: nextPath }))
                 }
-                placeholder="/path/to/bin/java"
-                className="h-9 w-full shrink-0 rounded-[10px] bg-white/[0.04] px-3 text-[12px] text-zinc-100 placeholder:text-zinc-500 focus:bg-white/[0.07] focus:outline-none transition-colors"
+                runtimes={javaList}
+                autoLabel="Auto (match Minecraft version)"
+                onNotify={onNotify}
               />
-            ) : (
-              <>
-                <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-                  {TEMURIN_MAJORS.map((major) => {
-                    const installed = javaList.some((j) => j.majorVersion === major);
-                    const busy = downloadingJava === major;
-                    return (
-                      <button
-                        key={major}
-                        type="button"
-                        disabled={busy}
-                        onClick={() => handleDownloadJava(major)}
-                        className={`inline-flex h-8 items-center gap-1.5 rounded-[10px] px-3 text-[11px] font-semibold transition-colors tabular-nums cursor-pointer ${
-                          installed
-                            ? 'bg-white/[0.1] text-white'
-                            : 'bg-white/[0.04] text-zinc-300 hover:bg-white/[0.08]'
-                        }`}
-                      >
-                        {busy ? (
-                          <Loader2 className="h-3 w-3 animate-spin text-[#fbbf24]" />
-                        ) : installed ? (
-                          <Check className="h-3 w-3 text-[#34d399]" />
-                        ) : (
-                          <Download className="h-3 w-3" />
-                        )}
-                        Java {major}
-                      </button>
-                    );
-                  })}
-                  <button
-                    type="button"
-                    onClick={scanJava}
-                    disabled={javaScanning}
-                    className="ml-auto flex h-8 w-8 items-center justify-center rounded-[10px] bg-white/[0.04] text-zinc-300 hover:bg-white/[0.1] hover:text-white transition-colors cursor-pointer"
-                    aria-label="Rescan Java"
-                  >
-                    <RefreshCw className={`h-3.5 w-3.5 ${javaScanning ? 'animate-spin' : ''}`} />
-                  </button>
-                </div>
+            </div>
 
-                <div className="min-h-0 flex-1 overflow-y-auto rounded-[12px] bg-white/[0.03] p-2.5 space-y-1">
-                  {javaList.length === 0 ? (
-                    <div className="flex h-full items-center justify-center text-[12px] font-medium text-zinc-500">
-                      None detected
-                    </div>
-                  ) : (
-                    javaList.map((j) => (
-                      <div
-                        key={j.path}
-                        className="flex items-center justify-between gap-2 rounded-[8px] px-2.5 py-1.5 text-[11.5px] tabular-nums hover:bg-white/[0.04] transition-colors"
-                      >
-                        <span className="truncate text-zinc-200" title={j.path}>
-                          Java {j.majorVersion} · {j.vendor} ({j.versionString})
-                        </span>
+            <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+              {TEMURIN_MAJORS.map((major) => {
+                const installed = javaList.some((j) => j.majorVersion === major);
+                const busy = downloadingJava === major;
+                return (
+                  <button
+                    key={major}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => handleDownloadJava(major)}
+                    className={`inline-flex h-8 items-center gap-1.5 rounded-[10px] px-3 text-[11px] font-semibold transition-colors tabular-nums cursor-pointer ${
+                      installed
+                        ? 'bg-white/[0.1] text-white'
+                        : 'bg-white/[0.04] text-zinc-300 hover:bg-white/[0.08]'
+                    }`}
+                  >
+                    {busy ? (
+                      <Loader2 className="h-3 w-3 animate-spin text-[#fbbf24]" />
+                    ) : installed ? (
+                      <Check className="h-3 w-3 text-[#34d399]" />
+                    ) : (
+                      <Download className="h-3 w-3" />
+                    )}
+                    Java {major}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="min-h-0 flex-1 overflow-y-auto rounded-[12px] bg-white/[0.03] p-2.5 space-y-1">
+              {javaList.length === 0 ? (
+                <div className="flex h-full items-center justify-center text-[12px] font-medium text-zinc-500">
+                  None detected
+                </div>
+              ) : (
+                javaList.map((j) => {
+                  const isSelected = draft.javaPathOverride === j.path;
+                  return (
+                    <button
+                      key={j.path}
+                      type="button"
+                      onClick={() =>
+                        setDraft((d) => ({ ...d, javaPathOverride: j.path }))
+                      }
+                      className={`flex w-full items-center justify-between gap-2 rounded-[8px] px-2.5 py-1.5 text-left text-[11.5px] tabular-nums transition-colors cursor-pointer ${
+                        isSelected
+                          ? 'bg-white/[0.1] text-white'
+                          : 'hover:bg-white/[0.04] text-zinc-200'
+                      }`}
+                    >
+                      <span className="truncate" title={j.path}>
+                        Java {j.majorVersion} · {j.vendor} ({j.versionString})
+                      </span>
+                      <div className="flex shrink-0 items-center gap-1.5">
                         {j.isManaged && (
-                          <span className="shrink-0 rounded-full bg-white/[0.08] px-2 py-[1px] text-[9.5px] font-medium text-zinc-300">
+                          <span className="rounded-full bg-white/[0.08] px-2 py-[1px] text-[9.5px] font-medium text-zinc-300">
                             Managed
                           </span>
                         )}
+                        {isSelected && <Check className="h-3 w-3 text-[#34d399]" />}
                       </div>
-                    ))
-                  )}
-                </div>
-              </>
-            )}
+                    </button>
+                  );
+                })
+              )}
+            </div>
           </BentoCard>
 
           <BentoCard as="section" className="shrink-0 p-5 space-y-4">

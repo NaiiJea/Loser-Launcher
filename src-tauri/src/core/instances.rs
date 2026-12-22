@@ -33,6 +33,8 @@ pub struct Instance {
     pub total_playtime_secs: u64,
     #[serde(default)]
     pub java_major_override: Option<u32>,
+    #[serde(default)]
+    pub java_path_override: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -51,6 +53,8 @@ pub struct CreateInstanceRequest {
     pub signature_pack_id: Option<String>,
     #[serde(default)]
     pub java_major_override: Option<u32>,
+    #[serde(default)]
+    pub java_path_override: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -66,6 +70,8 @@ pub struct UpdateInstanceRequest {
     pub jvm_args: String,
     pub width: Option<u32>,
     pub height: Option<u32>,
+    #[serde(default)]
+    pub java_path_override: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -191,6 +197,10 @@ impl InstanceManager {
             signature_pack_id: req.signature_pack_id,
             total_playtime_secs: 0,
             java_major_override: req.java_major_override,
+            java_path_override: req
+                .java_path_override
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty()),
         };
 
         let _guard = self.io_lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -238,6 +248,10 @@ impl InstanceManager {
         target.jvm_args = req.jvm_args.trim().to_string();
         target.width = req.width.filter(|&v| v > 0);
         target.height = req.height.filter(|&v| v > 0);
+        target.java_path_override = req
+            .java_path_override
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
         target.mod_count = count_mods_in_dir(Path::new(&target.game_dir));
 
         let updated = target.clone();
@@ -427,6 +441,7 @@ mod tests {
                 height: Some(720),
                 signature_pack_id: None,
                 java_major_override: None,
+                java_path_override: None,
             })
             .unwrap();
 
@@ -445,10 +460,15 @@ mod tests {
                 jvm_args: "-XX:+UseZGC".into(),
                 width: None,
                 height: None,
+                java_path_override: Some("  /usr/bin/java  ".into()),
             })
             .unwrap();
         assert_eq!(updated.name, "Renamed Fabric");
         assert_eq!(updated.ram_max_mb, 6144);
+        assert_eq!(
+            updated.java_path_override.as_deref(),
+            Some("/usr/bin/java")
+        );
 
         // Reject empty mc_version on update
         assert!(mgr
@@ -463,6 +483,7 @@ mod tests {
                 jvm_args: String::new(),
                 width: None,
                 height: None,
+                java_path_override: None,
             })
             .is_err());
 

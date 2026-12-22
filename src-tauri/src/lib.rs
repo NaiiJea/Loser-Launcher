@@ -32,6 +32,8 @@ pub fn run() {
             commands::get_console_history,
             commands::clear_console_history,
             commands::detect_java_installations,
+            commands::validate_java_executable,
+            commands::pick_java_executable,
             commands::download_java_runtime,
             auth::start_ms_login,
             auth::cancel_ms_login,

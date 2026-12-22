@@ -520,6 +520,7 @@ export const api = {
       createdAt: new Date().toISOString(),
       modCount: 0,
       signaturePackId: req.signaturePackId ?? null,
+      javaPathOverride: req.javaPathOverride?.trim() || null,
     };
     list.unshift(created);
     writeStorage(STORAGE_KEYS.instances, list);
@@ -542,6 +543,7 @@ export const api = {
       jvmArgs: req.jvmArgs,
       width: req.width,
       height: req.height,
+      javaPathOverride: req.javaPathOverride?.trim() || null,
     };
     list[idx] = updated;
     writeStorage(STORAGE_KEYS.instances, list);
@@ -800,6 +802,28 @@ export const api = {
   async detectJavaInstallations(): Promise<JavaInstallation[]> {
     if (isTauriRuntime()) return invoke<JavaInstallation[]>('detect_java_installations');
     return [...mockJavaList];
+  },
+
+  async validateJavaExecutable(path: string): Promise<JavaInstallation> {
+    if (isTauriRuntime()) {
+      return invoke<JavaInstallation>('validate_java_executable', { path });
+    }
+    const trimmed = path.trim();
+    if (!trimmed) throw new Error('Java executable path cannot be empty.');
+    const found = mockJavaList.find((j) => j.path === trimmed);
+    if (found) return found;
+    return {
+      path: trimmed,
+      majorVersion: 21,
+      versionString: '21.0.5',
+      vendor: 'Java Runtime',
+      isManaged: false,
+    };
+  },
+
+  async pickJavaExecutable(): Promise<string | null> {
+    if (isTauriRuntime()) return invoke<string | null>('pick_java_executable');
+    return null;
   },
 
   async downloadJavaRuntime(majorVersion: number): Promise<JavaInstallation> {
