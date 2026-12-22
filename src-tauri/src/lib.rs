@@ -31,6 +31,7 @@ pub fn run() {
             commands::get_launch_state,
             commands::get_console_history,
             commands::clear_console_history,
+            commands::export_console_logs,
             commands::detect_java_installations,
             commands::validate_java_executable,
             commands::pick_java_executable,

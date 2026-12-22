@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -21,7 +21,7 @@ use crate::core::java::{
     detect_java_installations as detect_java_sys, download_adoptium_jre, ensure_java_for_version,
     validate_java_executable as validate_java_exec, JavaInstallation,
 };
-use crate::core::launcher::{redact_secrets, ProcessManager};
+use crate::core::launcher::{redact_log_text, redact_secrets, ProcessManager};
 use crate::core::loaders::{get_loader, LoaderVersionInfo, ModLoaderKind};
 use crate::core::modrinth::{install_mod_to_instance, search_mods, ModrinthSearchResponse};
 use crate::core::paths::AppPaths;
@@ -400,6 +400,175 @@ pub async fn clear_console_history(state: State<'_, AppState>) -> LauncherResult
     Ok(())
 }
 
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportConsoleLogResult {
+    pub saved_path: String,
+    pub used_fallback: bool,
+}
+
+fn sanitize_log_filename(requested: Option<&str>) -> String {
+    let fallback = format!(
+        "loser-launcher-{}.log",
+        Local::now().format("%Y%m%d-%H%M%S")
+    );
+    let Some(raw) = requested else {
+        return fallback;
+    };
+    let leaf = raw.rsplit(['/', '\\']).next().unwrap_or("").trim();
+    let cleaned: String = leaf
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let trimmed = cleaned.trim_matches(['.', '-']);
+    if trimmed.is_empty() {
+        return fallback;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.ends_with(".log") || lower.ends_with(".txt") {
+        trimmed.to_string()
+    } else {
+        format!("{trimmed}.log")
+    }
+}
+
+fn pick_log_export_path(default_file_name: &str) -> Result<Option<PathBuf>, String> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let script = concat!(
+            "Add-Type -AssemblyName System.Windows.Forms; ",
+            "$d = New-Object System.Windows.Forms.SaveFileDialog; ",
+            "$d.Title = 'Export Console Log'; ",
+            "$d.Filter = 'Log Files (*.log)|*.log|Text Files (*.txt)|*.txt|All Files (*.*)|*.*'; ",
+            "$d.DefaultExt = 'log'; ",
+            "$d.AddExtension = $true; ",
+            "$d.OverwritePrompt = $true; ",
+            "$d.FileName = $env:LOSER_EXPORT_FILENAME; ",
+            "if ($d.ShowDialog() -eq 'OK') { [Console]::Out.Write($d.FileName) }"
+        );
+        let output = std::process::Command::new("powershell")
+            .env("LOSER_EXPORT_FILENAME", default_file_name)
+            .args(["-NoProfile", "-NonInteractive", "-STA", "-Command", script])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .map_err(|e| format!("Failed to open save dialog: {e}"))?;
+        if !output.status.success() {
+            return Err(format!(
+                "Save dialog exited with status {}",
+                output.status
+            ));
+        }
+        let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        Ok(if path.is_empty() {
+            None
+        } else {
+            Some(PathBuf::from(path))
+        })
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let script = format!(
+            "POSIX path of (choose file name with prompt \"Export Console Log\" default name \"{default_file_name}\")"
+        );
+        let output = std::process::Command::new("osascript")
+            .args(["-e", "try", "-e", &script, "-e", "on error", "-e", "return \"\"", "-e", "end try"])
+            .output()
+            .map_err(|e| format!("Failed to open save dialog: {e}"))?;
+        if !output.status.success() {
+            return Err(format!("Save dialog exited with status {}", output.status));
+        }
+        let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        Ok(if path.is_empty() {
+            None
+        } else {
+            Some(PathBuf::from(path))
+        })
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let output = std::process::Command::new("zenity")
+            .args([
+                "--file-selection",
+                "--save",
+                "--confirm-overwrite",
+                "--title=Export Console Log",
+                &format!("--filename={default_file_name}"),
+                "--file-filter=Log files (*.log *.txt) | *.log *.txt",
+            ])
+            .output()
+            .or_else(|_| {
+                std::process::Command::new("kdialog")
+                    .args([
+                        "--getsavefilename",
+                        default_file_name,
+                        "*.log *.txt|Log files",
+                    ])
+                    .output()
+            })
+            .map_err(|e| format!("No system save dialog available: {e}"))?;
+        // Exit code 1 indicates user cancellation in zenity/kdialog.
+        if !output.status.success() {
+            return Ok(None);
+        }
+        let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        Ok(if path.is_empty() {
+            None
+        } else {
+            Some(PathBuf::from(path))
+        })
+    }
+}
+
+fn write_redacted_log_file(path: &Path, content: &str) -> LauncherResult<()> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+    let redacted = redact_log_text(content);
+    std::fs::write(path, redacted)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn export_console_logs(
+    state: State<'_, AppState>,
+    content: String,
+    default_file_name: Option<String>,
+) -> LauncherResult<Option<ExportConsoleLogResult>> {
+    let safe_name = sanitize_log_filename(default_file_name.as_deref());
+    let logs_dir = state.paths.logs_dir();
+
+    tokio::task::spawn_blocking(move || match pick_log_export_path(&safe_name) {
+        Ok(Some(path)) => {
+            write_redacted_log_file(&path, &content)?;
+            Ok(Some(ExportConsoleLogResult {
+                saved_path: path.to_string_lossy().to_string(),
+                used_fallback: false,
+            }))
+        }
+        Ok(None) => Ok(None),
+        Err(_) => {
+            let fallback_path = logs_dir.join(&safe_name);
+            write_redacted_log_file(&fallback_path, &content)?;
+            Ok(Some(ExportConsoleLogResult {
+                saved_path: fallback_path.to_string_lossy().to_string(),
+                used_fallback: true,
+            }))
+        }
+    })
+    .await
+    .map_err(|e| LauncherError::Process(format!("Log export task failed: {e}")))?
+}
+
 #[tauri::command]
 pub async fn detect_java_installations(
     state: State<'_, AppState>,
@@ -604,5 +773,36 @@ mod tests {
         assert!(validate_external_https_url("https://user:pass@example.com").is_err());
         assert!(validate_external_https_url("https://example.com & calc").is_err());
         assert!(validate_external_https_url("https://example.com/\"foo").is_err());
+    }
+
+    #[test]
+    fn sanitizes_log_export_filenames() {
+        assert_eq!(
+            sanitize_log_filename(Some("daily-driver.log")),
+            "daily-driver.log"
+        );
+        assert_eq!(
+            sanitize_log_filename(Some("crash report.txt")),
+            "crash-report.txt"
+        );
+        assert_eq!(
+            sanitize_log_filename(Some("../../secret/my log")),
+            "my-log.log"
+        );
+        assert!(sanitize_log_filename(None).ends_with(".log"));
+        assert!(sanitize_log_filename(Some("   ")).ends_with(".log"));
+    }
+
+    #[test]
+    fn writes_redacted_log_export_file() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let target = dir.path().join("export.log");
+        let raw = "[12:00:00] [INFO] Authorization: Bearer secret_abc_123\n[12:00:01] [INFO] Java at C:\\Users\\Kiyuri\\jdk\\bin\\java.exe";
+        write_redacted_log_file(&target, raw).expect("write log");
+        let saved = std::fs::read_to_string(&target).expect("read log");
+        assert!(!saved.contains("secret_abc_123"));
+        assert!(!saved.contains("Kiyuri"));
+        assert!(saved.contains("Bearer [REDACTED]"));
+        assert!(saved.contains(r"C:\Users\[REDACTED]\jdk\bin\java.exe"));
     }
 }

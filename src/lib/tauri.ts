@@ -2,12 +2,14 @@ import { getVersion } from '@tauri-apps/api/app';
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
+import { buildConsoleExportFilename, redactConsoleText } from './consoleLogs';
 import type {
   Account,
   ConsoleLogEvent,
   CreateInstanceRequest,
   DeviceCodePrompt,
   DownloadProgressEvent,
+  ExportConsoleLogResult,
   InstalledMod,
   InstallSignaturePackResult,
   Instance,
@@ -796,6 +798,44 @@ export const api = {
   async clearConsoleHistory(): Promise<void> {
     if (isTauriRuntime()) return invoke<void>('clear_console_history');
     mockConsoleHistory = [];
+  },
+
+  async exportConsoleLogs(
+    content: string,
+    defaultFileName?: string
+  ): Promise<ExportConsoleLogResult | null> {
+    const redacted = redactConsoleText(content);
+    const fileName = defaultFileName?.trim() || buildConsoleExportFilename();
+
+    const triggerBrowserDownload = (): ExportConsoleLogResult => {
+      const blob = new Blob([redacted], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      try {
+        const anchor = document.createElement('a');
+        anchor.href = url;
+        anchor.download = fileName;
+        anchor.style.display = 'none';
+        document.body.appendChild(anchor);
+        anchor.click();
+        document.body.removeChild(anchor);
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+      return { savedPath: fileName, usedFallback: true };
+    };
+
+    if (isTauriRuntime()) {
+      try {
+        return await invoke<ExportConsoleLogResult | null>('export_console_logs', {
+          content: redacted,
+          defaultFileName: fileName,
+        });
+      } catch {
+        return triggerBrowserDownload();
+      }
+    }
+
+    return triggerBrowserDownload();
   },
 
   // Java Runtime Manager

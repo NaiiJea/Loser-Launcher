@@ -35,6 +35,7 @@ impl AppPaths {
             self.assets_indexes_dir(),
             self.assets_objects_dir(),
             self.runtimes_dir(),
+            self.logs_dir(),
         ] {
             std::fs::create_dir_all(dir)?;
         }
@@ -91,5 +92,9 @@ impl AppPaths {
 
     pub fn runtimes_dir(&self) -> PathBuf {
         self.base_dir.join("runtimes")
+    }
+
+    pub fn logs_dir(&self) -> PathBuf {
+        self.base_dir.join("logs")
     }
 }

@@ -82,6 +82,11 @@ export interface ConsoleLogEvent {
   timestamp: string;
 }
 
+export interface ExportConsoleLogResult {
+  savedPath: string;
+  usedFallback: boolean;
+}
+
 export type LaunchStateKind = 'Idle' | 'Downloading' | 'Running' | 'Crashed';
 
 export interface LaunchState {
