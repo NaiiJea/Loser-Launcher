@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="https://i.imgur.com/0wOyd3i.png" alt="Loser Launcher" width="720">
+<img src="https://i.imgur.com/TkaL7D8.png" alt="Loser Launcher">
 
 # Loser Launcher
 
