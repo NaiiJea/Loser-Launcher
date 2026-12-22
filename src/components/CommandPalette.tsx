@@ -12,6 +12,7 @@ import {
   Square,
   Download,
   CornerDownLeft,
+  FolderOpen,
 } from 'lucide-react';
 import type { Instance, LaunchState, NavTab, SignaturePack } from '../types/launcher';
 
@@ -26,6 +27,7 @@ interface CommandPaletteProps {
   onSelectTab: (tab: NavTab) => void;
   onSelectInstance: (id: string) => void;
   onLaunchInstance: (id: string) => void;
+  onOpenFolder: (id: string) => void;
   onKillInstance: () => void;
   onNewInstance: () => void;
   onOpenMsLogin: () => void;
@@ -62,6 +64,7 @@ export function CommandPalette({
   onSelectTab,
   onSelectInstance,
   onLaunchInstance,
+  onOpenFolder,
   onKillInstance,
   onNewInstance,
   onOpenMsLogin,
@@ -84,6 +87,24 @@ export function CommandPalette({
   const items = useMemo<PaletteItem[]>(() => {
     const list: PaletteItem[] = [];
 
+    const selectedInstance =
+      instances.find((i) => i.id === selectedInstanceId) ?? instances[0] ?? null;
+
+    const lastPlayedInstance = (() => {
+      if (instances.length === 0) return null;
+      let latest: Instance | null = null;
+      let latestTs = -Infinity;
+      for (const inst of instances) {
+        if (!inst.lastPlayed) continue;
+        const ts = Date.parse(inst.lastPlayed);
+        if (!Number.isNaN(ts) && ts > latestTs) {
+          latestTs = ts;
+          latest = inst;
+        }
+      }
+      return latest ?? selectedInstance;
+    })();
+
     if (launchState.state === 'Running') {
       list.push({
         id: 'action-stop',
@@ -96,9 +117,47 @@ export function CommandPalette({
           onClose();
         },
       });
+    } else if (lastPlayedInstance && launchState.state !== 'Downloading') {
+      list.push({
+        id: 'action-launch-last',
+        group: 'ACTIONS',
+        label: 'LAUNCH LAST INSTANCE',
+        meta: lastPlayedInstance.name,
+        icon: Play,
+        run: () => {
+          onSelectInstance(lastPlayedInstance.id);
+          onLaunchInstance(lastPlayedInstance.id);
+          onClose();
+        },
+      });
+    }
+
+    if (selectedInstance) {
+      list.push({
+        id: 'action-open-folder',
+        group: 'ACTIONS',
+        label: 'OPEN INSTANCE FOLDER',
+        meta: selectedInstance.name,
+        icon: FolderOpen,
+        run: () => {
+          onClose();
+          onOpenFolder(selectedInstance.id);
+        },
+      });
     }
 
     list.push(
+      {
+        id: 'action-open-console',
+        group: 'ACTIONS',
+        label: 'OPEN CONSOLE',
+        meta: activeTab === 'console' ? 'ACTIVE' : 'LOGS',
+        icon: Terminal,
+        run: () => {
+          onSelectTab('console');
+          onClose();
+        },
+      },
       {
         id: 'action-new',
         group: 'ACTIONS',
@@ -207,6 +266,7 @@ export function CommandPalette({
     onKillInstance,
     onLaunchInstance,
     onNewInstance,
+    onOpenFolder,
     onOpenMsLogin,
     onSelectInstance,
     onSelectTab,

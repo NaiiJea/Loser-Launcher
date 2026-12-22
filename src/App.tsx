@@ -508,6 +508,7 @@ export function App() {
         onSelectTab={setActiveTab}
         onSelectInstance={setSelectedId}
         onLaunchInstance={handleLaunch}
+        onOpenFolder={handleOpenFolder}
         onKillInstance={handleKill}
         onNewInstance={() => {
           setEditingInstance(null);
