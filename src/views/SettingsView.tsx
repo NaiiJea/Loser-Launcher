@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   Check,
   Download,
@@ -26,7 +26,9 @@ interface SettingsViewProps {
   onAccountsChanged: () => void;
   onOpenMsLogin: () => void;
   onSaveSettings: (s: LauncherSettings) => Promise<void>;
-  onDiscordRpcChanged: (enabled: boolean) => void;
+  discordRpcStatus: DiscordRpcStatus | null;
+  onDiscordRpcStatusChange: (status: DiscordRpcStatus) => void;
+  onRefreshDiscordRpcStatus: () => void;
   onNotify: (msg: string, type?: 'info' | 'error') => void;
 }
 
@@ -53,7 +55,9 @@ export function SettingsView({
   onAccountsChanged,
   onOpenMsLogin,
   onSaveSettings,
-  onDiscordRpcChanged,
+  discordRpcStatus,
+  onDiscordRpcStatusChange,
+  onRefreshDiscordRpcStatus,
   onNotify,
 }: SettingsViewProps) {
   const [draft, setDraft] = useState<LauncherSettings>(settings);
@@ -66,32 +70,24 @@ export function SettingsView({
 
   const [offlineName, setOfflineName] = useState('');
   const [refreshingSession, setRefreshingSession] = useState(false);
-  const [rpcStatus, setRpcStatus] = useState<DiscordRpcStatus | null>(null);
-  const rpcRefreshTimerRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (rpcRefreshTimerRef.current !== null) {
-        window.clearTimeout(rpcRefreshTimerRef.current);
-      }
-    };
-  }, []);
+  const [rpcUpdating, setRpcUpdating] = useState(false);
 
   useEffect(() => {
     setDraft(settings);
   }, [settings]);
 
-  const refreshRpcStatus = useCallback(async () => {
-    try {
-      setRpcStatus(await api.getDiscordRpcStatus());
-    } catch {
-      // Non-fatal: Discord RPC status is optional
-    }
-  }, []);
+  useEffect(() => {
+    onRefreshDiscordRpcStatus();
+  }, [onRefreshDiscordRpcStatus]);
 
   useEffect(() => {
-    refreshRpcStatus();
-  }, [refreshRpcStatus, settings.discordRpcEnabled]);
+    if (!discordRpcStatus) return;
+    setDraft((prev) =>
+      prev.discordRpcEnabled === discordRpcStatus.enabled
+        ? prev
+        : { ...prev, discordRpcEnabled: discordRpcStatus.enabled }
+    );
+  }, [discordRpcStatus]);
 
   useEffect(() => {
     let cancelled = false;
@@ -191,6 +187,7 @@ export function SettingsView({
   };
 
   const activeAccount = accounts.find((a) => a.isActive) ?? null;
+  const rpcEnabled = discordRpcStatus ? discordRpcStatus.enabled : draft.discordRpcEnabled;
 
   return (
     <div className="flex h-full w-full flex-col gap-3 overflow-hidden">
@@ -523,58 +520,66 @@ export function SettingsView({
                 </div>
                 <div className="mt-0.5 flex items-center gap-1.5 text-[10.5px] text-zinc-500">
                   <span
-                    className={`h-1.5 w-1.5 rounded-full ${
-                      !draft.discordRpcEnabled
+                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                      !rpcEnabled
                         ? 'bg-zinc-600'
-                        : rpcStatus?.connected
+                        : discordRpcStatus?.connected
                           ? 'bg-[#34d399]'
                           : 'bg-[#fbbf24]'
                     }`}
                   />
-                  <span>
-                    {!draft.discordRpcEnabled
+                  <span className="truncate">
+                    {!rpcEnabled
                       ? 'Disabled'
-                      : rpcStatus?.connected
-                        ? `Connected · ${rpcStatus.presence}`
-                        : 'Waiting for Discord (local IPC)'}
+                      : discordRpcStatus?.connected
+                        ? `Connected · ${discordRpcStatus.presence}`
+                        : discordRpcStatus?.presence &&
+                            discordRpcStatus.presence !== 'Disabled'
+                          ? `Waiting for Discord · ${discordRpcStatus.presence}`
+                          : 'Waiting for Discord (local IPC)'}
                   </span>
                 </div>
+                {rpcEnabled && !discordRpcStatus?.connected && discordRpcStatus?.lastError && (
+                  <div
+                    className="mt-0.5 truncate text-[10px] text-amber-400/80"
+                    title={discordRpcStatus.lastError}
+                  >
+                    {discordRpcStatus.lastError}
+                  </div>
+                )}
               </div>
               <button
                 id="settings-discord-rpc-toggle"
                 type="button"
                 role="switch"
-                aria-checked={draft.discordRpcEnabled}
+                disabled={rpcUpdating}
+                aria-checked={rpcEnabled}
                 onClick={async () => {
-                  const next = !draft.discordRpcEnabled;
+                  const next = !rpcEnabled;
+                  setRpcUpdating(true);
                   setDraft((d) => ({ ...d, discordRpcEnabled: next }));
                   try {
                     const updated = await api.setDiscordRpcEnabled(next);
-                    onDiscordRpcChanged(next);
-                    setRpcStatus(updated);
-                    if (rpcRefreshTimerRef.current !== null) {
-                      window.clearTimeout(rpcRefreshTimerRef.current);
-                    }
-                    rpcRefreshTimerRef.current = window.setTimeout(() => {
-                      rpcRefreshTimerRef.current = null;
-                      refreshRpcStatus();
-                    }, 350);
-                    onNotify(next ? 'Discord RPC enabled' : 'Discord RPC disabled');
+                    onDiscordRpcStatusChange(updated);
+                    setDraft((d) => ({ ...d, discordRpcEnabled: updated.enabled }));
+                    onNotify(updated.enabled ? 'Discord RPC enabled' : 'Discord RPC disabled');
                   } catch (err) {
                     setDraft((d) => ({ ...d, discordRpcEnabled: !next }));
                     onNotify(
                       err instanceof Error ? err.message : 'Failed to update Discord RPC',
                       'error'
                     );
+                  } finally {
+                    setRpcUpdating(false);
                   }
                 }}
-                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
-                  draft.discordRpcEnabled ? 'bg-[#34d399]' : 'bg-white/[0.12]'
+                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:opacity-60 cursor-pointer ${
+                  rpcEnabled ? 'bg-[#34d399]' : 'bg-white/[0.12]'
                 }`}
               >
                 <span
                   className={`inline-block h-4 w-4 rounded-full bg-white shadow transition-transform ${
-                    draft.discordRpcEnabled ? 'translate-x-6' : 'translate-x-1'
+                    rpcEnabled ? 'translate-x-6' : 'translate-x-1'
                   }`}
                 />
               </button>

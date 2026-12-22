@@ -7,7 +7,7 @@ use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_opener::OpenerExt;
 
 use crate::core::auth::AccountManager;
-use crate::core::discord::{DiscordRpcManager, DiscordRpcStatus};
+use crate::core::discord::{DiscordRpcManager, DiscordRpcStatus, DiscordStatusSink};
 use crate::core::downloader::{
     fetch_minecraft_versions, prepare_instance_files, MinecraftVersionInfo,
 };
@@ -41,7 +41,7 @@ pub struct AppState {
 }
 
 impl AppState {
-    pub fn new() -> LauncherResult<Self> {
+    pub fn new(app: Option<AppHandle>) -> LauncherResult<Self> {
         let paths = AppPaths::default_system()?;
         let initial_settings = load_settings(&paths).unwrap_or_default();
         let http = reqwest::Client::builder()
@@ -52,7 +52,10 @@ impl AppState {
         let accounts = AccountManager::new(paths.clone());
         let process = ProcessManager::new();
         let playtime = PlaytimeTracker::new();
-        let discord_rpc = DiscordRpcManager::new(initial_settings.discord_rpc_enabled);
+        let discord_rpc = DiscordRpcManager::new_with_listener(
+            initial_settings.discord_rpc_enabled,
+            app.map(discord_status_sink),
+        );
         Ok(Self {
             paths,
             http,
@@ -63,6 +66,12 @@ impl AppState {
             discord_rpc,
         })
     }
+}
+
+fn discord_status_sink(app: AppHandle) -> DiscordStatusSink {
+    Arc::new(move |status: DiscordRpcStatus| {
+        let _ = app.emit("discord-rpc-status", status);
+    })
 }
 
 fn progress_sink(app: AppHandle) -> ProgressSink {

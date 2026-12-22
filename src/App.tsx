@@ -15,6 +15,7 @@ import type {
   Account,
   ConsoleLogEvent,
   CreateInstanceRequest,
+  DiscordRpcStatus,
   DownloadProgressEvent,
   Instance,
   LauncherSettings,
@@ -37,6 +38,7 @@ export function App() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [settings, setSettings] = useState<LauncherSettings>(DEFAULT_SETTINGS);
+  const [discordRpcStatus, setDiscordRpcStatus] = useState<DiscordRpcStatus | null>(null);
   const [packs, setPacks] = useState<SignaturePack[]>([]);
   const [installingPackIds, setInstallingPackIds] = useState<Set<string>>(new Set());
   const [packErrors, setPackErrors] = useState<Record<string, string>>({});
@@ -99,10 +101,15 @@ export function App() {
     setAccounts(await api.getAccounts());
   }, []);
 
+  const refreshDiscordRpcStatus = useCallback(() => {
+    api.getDiscordRpcStatus().then(setDiscordRpcStatus).catch(() => {});
+  }, []);
+
   useEffect(() => {
     refreshInstances().catch(() => {});
     refreshAccounts().catch(() => {});
     api.getSettings().then(setSettings).catch(() => {});
+    api.getDiscordRpcStatus().then(setDiscordRpcStatus).catch(() => {});
     api.getLaunchState().then(setLaunchState).catch(() => {});
     api.getConsoleHistory().then(setLogs).catch(() => {});
     api
@@ -112,6 +119,19 @@ export function App() {
 
     let active = true;
     const unsubs: Array<() => void> = [];
+
+    api
+      .onDiscordRpcStatus((status) => {
+        if (!active) return;
+        setDiscordRpcStatus(status);
+        setSettings((prev) =>
+          prev.discordRpcEnabled === status.enabled
+            ? prev
+            : { ...prev, discordRpcEnabled: status.enabled }
+        );
+      })
+      .then((u) => (active ? unsubs.push(u) : u()))
+      .catch(() => {});
 
     api
       .onDownloadProgress((ev) => {
@@ -141,6 +161,14 @@ export function App() {
         }
         if (ev.state === 'Running' || ev.state === 'Idle') {
           refreshInstances().catch(() => {});
+        }
+        if (ev.state === 'Running' || ev.state === 'Idle' || ev.state === 'Crashed') {
+          api
+            .getDiscordRpcStatus()
+            .then((st) => {
+              if (active) setDiscordRpcStatus(st);
+            })
+            .catch(() => {});
         }
         if (ev.state === 'Crashed') {
           notify(ev.message || 'CRASHED', 'error');
@@ -320,7 +348,9 @@ export function App() {
   };
 
   const handleSaveSettings = async (next: LauncherSettings) => {
-    setSettings(await api.saveSettings(next));
+    const saved = await api.saveSettings(next);
+    setSettings(saved);
+    api.getDiscordRpcStatus().then(setDiscordRpcStatus).catch(() => {});
   };
 
   return (
@@ -439,9 +469,16 @@ export function App() {
                 setMsModalOpen(true);
               }}
               onSaveSettings={handleSaveSettings}
-              onDiscordRpcChanged={(enabled) =>
-                setSettings((prev) => ({ ...prev, discordRpcEnabled: enabled }))
-              }
+              discordRpcStatus={discordRpcStatus}
+              onDiscordRpcStatusChange={(status) => {
+                setDiscordRpcStatus(status);
+                setSettings((prev) =>
+                  prev.discordRpcEnabled === status.enabled
+                    ? prev
+                    : { ...prev, discordRpcEnabled: status.enabled }
+                );
+              }}
+              onRefreshDiscordRpcStatus={refreshDiscordRpcStatus}
               onNotify={notify}
             />
           )}
