@@ -339,7 +339,12 @@ impl ModLoader for OrnitheLoader {
                 format!("https://meta.ornithemc.net/v3/versions/loader/{encoded}"),
             ];
             for url in urls {
-                let res = match client.get(&url).header("User-Agent", USER_AGENT).send().await {
+                let res = match client
+                    .get(&url)
+                    .header("User-Agent", USER_AGENT)
+                    .send()
+                    .await
+                {
                     Ok(r) => r,
                     Err(e) => {
                         last_err = Some(LauncherError::Http(e));
@@ -395,7 +400,12 @@ impl ModLoader for OrnitheLoader {
                 ),
             ];
             for url in urls {
-                let res = match client.get(&url).header("User-Agent", USER_AGENT).send().await {
+                let res = match client
+                    .get(&url)
+                    .header("User-Agent", USER_AGENT)
+                    .send()
+                    .await
+                {
                     Ok(r) => r,
                     Err(e) => {
                         last_detail = format!("{url}: {e}");
@@ -414,10 +424,8 @@ impl ModLoader for OrnitheLoader {
                     continue;
                 }
                 let profile: Value = res.json().await?;
-                let mut patch = parse_fabric_style_profile(
-                    &profile,
-                    "https://maven.ornithemc.net/releases/",
-                )?;
+                let mut patch =
+                    parse_fabric_style_profile(&profile, "https://maven.ornithemc.net/releases/")?;
                 ensure_ornithe_log4j_overrides(&mut patch);
                 return Ok(patch);
             }
@@ -476,9 +484,18 @@ mod tests {
 
     #[test]
     fn returns_supported_loaders() {
-        assert_eq!(get_loader(ModLoaderKind::Vanilla).kind(), ModLoaderKind::Vanilla);
-        assert_eq!(get_loader(ModLoaderKind::Fabric).kind(), ModLoaderKind::Fabric);
-        assert_eq!(get_loader(ModLoaderKind::Ornithe).kind(), ModLoaderKind::Ornithe);
+        assert_eq!(
+            get_loader(ModLoaderKind::Vanilla).kind(),
+            ModLoaderKind::Vanilla
+        );
+        assert_eq!(
+            get_loader(ModLoaderKind::Fabric).kind(),
+            ModLoaderKind::Fabric
+        );
+        assert_eq!(
+            get_loader(ModLoaderKind::Ornithe).kind(),
+            ModLoaderKind::Ornithe
+        );
     }
 
     #[test]

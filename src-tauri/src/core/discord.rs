@@ -362,34 +362,35 @@ impl DiscordRpcManager {
                     }
                 };
 
-                let try_connect_and_send = |conn: &mut Option<DiscordIpcConnection>,
-                                            last_attempt: &mut Option<Instant>,
-                                            presence: &DiscordPresence| {
-                    if conn.is_none() {
-                        *last_attempt = Some(Instant::now());
-                        match connector() {
-                            Ok(c) => {
-                                *conn = Some(c);
-                            }
-                            Err(err) => {
-                                sync_status(true, false, presence, Some(err));
-                                return;
+                let try_connect_and_send =
+                    |conn: &mut Option<DiscordIpcConnection>,
+                     last_attempt: &mut Option<Instant>,
+                     presence: &DiscordPresence| {
+                        if conn.is_none() {
+                            *last_attempt = Some(Instant::now());
+                            match connector() {
+                                Ok(c) => {
+                                    *conn = Some(c);
+                                }
+                                Err(err) => {
+                                    sync_status(true, false, presence, Some(err));
+                                    return;
+                                }
                             }
                         }
-                    }
 
-                    if let Some(c) = conn.as_mut() {
-                        match c.send_activity(presence) {
-                            Ok(()) => {
-                                sync_status(true, true, presence, None);
-                            }
-                            Err(err) => {
-                                *conn = None;
-                                sync_status(true, false, presence, Some(err));
+                        if let Some(c) = conn.as_mut() {
+                            match c.send_activity(presence) {
+                                Ok(()) => {
+                                    sync_status(true, true, presence, None);
+                                }
+                                Err(err) => {
+                                    *conn = None;
+                                    sync_status(true, false, presence, Some(err));
+                                }
                             }
                         }
-                    }
-                };
+                    };
 
                 if enabled {
                     try_connect_and_send(&mut conn, &mut last_attempt, &presence);
@@ -514,11 +515,13 @@ impl DiscordRpcManager {
     }
 
     pub fn set_playing(&self, instance_name: String, loader: String, mc_version: String) {
-        let _ = self.tx.send(RpcCommand::SetPresence(DiscordPresence::playing_now(
-            instance_name,
-            loader,
-            mc_version,
-        )));
+        let _ = self
+            .tx
+            .send(RpcCommand::SetPresence(DiscordPresence::playing_now(
+                instance_name,
+                loader,
+                mc_version,
+            )));
     }
 
     pub fn shutdown(&self) {
@@ -660,7 +663,10 @@ mod tests {
 
     #[test]
     fn toggle_and_shutdown_sync_status_and_notify_listener() {
-        let state = Arc::new((Mutex::new(Vec::<DiscordRpcStatus>::new()), std::sync::Condvar::new()));
+        let state = Arc::new((
+            Mutex::new(Vec::<DiscordRpcStatus>::new()),
+            std::sync::Condvar::new(),
+        ));
         let state_ref = state.clone();
         let sink: DiscordStatusSink = Arc::new(move |status| {
             let (lock, cvar) = &*state_ref;

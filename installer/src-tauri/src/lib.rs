@@ -21,7 +21,9 @@ fn get_default_install_dir() -> Result<String, InstallerError> {
 }
 
 #[tauri::command]
-fn check_existing_install(install_dir: Option<String>) -> Result<ExistingInstallInfo, InstallerError> {
+fn check_existing_install(
+    install_dir: Option<String>,
+) -> Result<ExistingInstallInfo, InstallerError> {
     let dir = match install_dir {
         Some(path) if !path.trim().is_empty() => PathBuf::from(path.trim()),
         _ => windows::default_install_dir()?,

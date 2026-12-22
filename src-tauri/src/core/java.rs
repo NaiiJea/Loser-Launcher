@@ -118,9 +118,8 @@ pub fn validate_java_executable(raw_path: &str) -> LauncherResult<JavaInstallati
         ));
     }
     let candidate = Path::new(trimmed);
-    let canonical = std::fs::canonicalize(candidate).map_err(|_| {
-        LauncherError::Java(format!("Java executable not found: {trimmed}"))
-    })?;
+    let canonical = std::fs::canonicalize(candidate)
+        .map_err(|_| LauncherError::Java(format!("Java executable not found: {trimmed}")))?;
     if !canonical.is_file() {
         return Err(LauncherError::Java(format!(
             "Selected path is not a file: {trimmed}"
@@ -208,7 +207,11 @@ pub fn detect_java_installations(paths: &AppPaths) -> Vec<JavaInstallation> {
 
     // 3. PATH
     if let Ok(path_var) = std::env::var("PATH") {
-        let sep = if cfg!(target_os = "windows") { ';' } else { ':' };
+        let sep = if cfg!(target_os = "windows") {
+            ';'
+        } else {
+            ':'
+        };
         for segment in path_var.split(sep) {
             let candidate = PathBuf::from(segment).join(java_exe_name());
             if candidate.is_file() {
@@ -313,11 +316,7 @@ async fn fetch_adoptium_package(
     )))
 }
 
-fn extract_archive_to_dir(
-    bytes: &[u8],
-    file_name: &str,
-    target_dir: &Path,
-) -> LauncherResult<()> {
+fn extract_archive_to_dir(bytes: &[u8], file_name: &str, target_dir: &Path) -> LauncherResult<()> {
     if file_name.ends_with(".zip") {
         let cursor = std::io::Cursor::new(bytes);
         let mut archive = zip::ZipArchive::new(cursor)?;
@@ -410,7 +409,9 @@ pub async fn download_adoptium_jre(
     }
 
     let bytes_len = bytes.len() as u64;
-    let target_dir = paths.runtimes_dir().join(format!("temurin-{major_version}"));
+    let target_dir = paths
+        .runtimes_dir()
+        .join(format!("temurin-{major_version}"));
     let staging_dir = paths
         .runtimes_dir()
         .join(format!("temurin-{major_version}.staging"));
@@ -526,10 +527,7 @@ pub async fn ensure_java_for_version(
         .map_err(|e| LauncherError::Java(format!("Java detection task failed: {e}")))?;
 
     // Exact match preferred (especially for legacy Java 8), otherwise lowest compatible >= required_major for modern
-    if let Some(exact) = installed
-        .iter()
-        .find(|j| j.major_version == required_major)
-    {
+    if let Some(exact) = installed.iter().find(|j| j.major_version == required_major) {
         return Ok(exact.clone());
     }
     if required_major >= 17 {
@@ -578,10 +576,9 @@ OpenJDK Runtime Environment (Temurin)(build 1.8.0_432-b06)"#;
         assert!(validate_java_executable("   ").is_err());
         assert!(validate_java_executable(" \"  \" ").is_err());
         let err = validate_java_executable(r#"  "C:\nonexistent\path\to\java.exe"  "#).unwrap_err();
-        assert!(
-            err.to_string()
-                .contains(r"Java executable not found: C:\nonexistent\path\to\java.exe")
-        );
+        assert!(err
+            .to_string()
+            .contains(r"Java executable not found: C:\nonexistent\path\to\java.exe"));
         assert!(validate_java_executable("C:\\nonexistent\\path\\to\\java.exe").is_err());
     }
 }

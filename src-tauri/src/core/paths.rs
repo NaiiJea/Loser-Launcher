@@ -11,8 +11,9 @@ pub struct AppPaths {
 
 impl AppPaths {
     pub fn default_system() -> LauncherResult<Self> {
-        let proj = ProjectDirs::from("com", "loserlauncher", "LoserLauncher")
-            .ok_or_else(|| LauncherError::Process("Unable to locate OS app data directory".into()))?;
+        let proj = ProjectDirs::from("com", "loserlauncher", "LoserLauncher").ok_or_else(|| {
+            LauncherError::Process("Unable to locate OS app data directory".into())
+        })?;
         let base_dir = proj.data_local_dir().to_path_buf();
         let paths = Self { base_dir };
         paths.ensure_dirs()?;
