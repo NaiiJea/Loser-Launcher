@@ -157,6 +157,14 @@ export interface LauncherSettings {
   defaultJvmArgs: string;
   maxConcurrentDownloads: number;
   javaPathOverride: string | null;
+  discordRpcEnabled: boolean;
+}
+
+export interface DiscordRpcStatus {
+  enabled: boolean;
+  connected: boolean;
+  presence: string;
+  lastError: string | null;
 }
 
 export interface SignatureModSpec {

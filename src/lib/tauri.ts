@@ -8,6 +8,7 @@ import type {
   ConsoleLogEvent,
   CreateInstanceRequest,
   DeviceCodePrompt,
+  DiscordRpcStatus,
   DownloadProgressEvent,
   ExportConsoleLogResult,
   InstalledMod,
@@ -106,6 +107,7 @@ export const DEFAULT_SETTINGS: LauncherSettings = {
   defaultJvmArgs: DEFAULT_JVM_ARGS,
   maxConcurrentDownloads: 12,
   javaPathOverride: null,
+  discordRpcEnabled: true,
 };
 
 function createSeedInstances(): Instance[] {
@@ -1138,9 +1140,37 @@ export const api = {
       defaultJvmArgs: settings.defaultJvmArgs.trim(),
       maxConcurrentDownloads: Math.max(2, Math.min(32, settings.maxConcurrentDownloads)),
       javaPathOverride: settings.javaPathOverride?.trim() || null,
+      discordRpcEnabled: settings.discordRpcEnabled,
     };
     writeStorage(STORAGE_KEYS.settings, sanitized);
     return sanitized;
+  },
+
+  // Discord Rich Presence
+  async getDiscordRpcStatus(): Promise<DiscordRpcStatus> {
+    if (isTauriRuntime()) return invoke<DiscordRpcStatus>('get_discord_rpc_status');
+    const settings = { ...DEFAULT_SETTINGS, ...readStorage(STORAGE_KEYS.settings, DEFAULT_SETTINGS) };
+    return {
+      enabled: settings.discordRpcEnabled,
+      connected: false,
+      presence: settings.discordRpcEnabled ? 'In den Menüs' : 'Disabled',
+      lastError: null,
+    };
+  },
+
+  async setDiscordRpcEnabled(enabled: boolean): Promise<DiscordRpcStatus> {
+    if (isTauriRuntime()) {
+      return invoke<DiscordRpcStatus>('set_discord_rpc_enabled', { enabled });
+    }
+    const current = { ...DEFAULT_SETTINGS, ...readStorage(STORAGE_KEYS.settings, DEFAULT_SETTINGS) };
+    const updated: LauncherSettings = { ...current, discordRpcEnabled: enabled };
+    writeStorage(STORAGE_KEYS.settings, updated);
+    return {
+      enabled,
+      connected: false,
+      presence: enabled ? 'In den Menüs' : 'Disabled',
+      lastError: null,
+    };
   },
 
   // Event Subscriptions
