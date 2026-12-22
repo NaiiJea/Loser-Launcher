@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react';
 import {
   Play,
   Layers,
-  Boxes,
   Package,
   Terminal,
   Settings,
@@ -27,7 +26,6 @@ interface SidebarProps {
 const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: typeof Play }> = [
   { id: 'home', label: 'PLAY', icon: Play },
   { id: 'instances', label: 'PROFILES', icon: Layers },
-  { id: 'packs', label: 'PACKS', icon: Boxes },
   { id: 'mods', label: 'MODS', icon: Package },
   { id: 'console', label: 'CONSOLE', icon: Terminal },
   { id: 'settings', label: 'SETTINGS', icon: Settings },
@@ -113,7 +111,7 @@ export function Sidebar({
       as="aside"
       className="relative z-30 flex h-full w-[64px] shrink-0 flex-col items-center justify-between py-3"
     >
-      {/* 6 monochrome navigation icons */}
+      {/* 5 monochrome navigation icons */}
       <nav
         className="flex flex-1 flex-col items-center justify-center gap-1.5 w-full"
         aria-label="Primary navigation"

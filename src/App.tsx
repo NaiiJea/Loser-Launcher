@@ -381,9 +381,6 @@ export function App() {
           <HomeView
             instances={instances}
             selectedInstance={selectedInstance}
-            packs={packs}
-            installingPackIds={installingPackIds}
-            packProgress={packProgress}
             onSelectInstance={setSelectedId}
             onNewInstance={() => {
               setEditingInstance(null);
@@ -393,7 +390,6 @@ export function App() {
               setEditingInstance(inst);
               setModalOpen(true);
             }}
-            onInstallPack={(pack) => handleInstallPack(pack, true)}
             onLaunch={handleLaunch}
             onKill={handleKill}
             onOpenFolder={handleOpenFolder}

@@ -36,7 +36,6 @@ interface TitleBarProps {
 const TOP_NAV_TABS: Array<{ id: NavTab; label: string }> = [
   { id: 'home', label: 'Play' },
   { id: 'instances', label: 'Profiles' },
-  { id: 'packs', label: 'Packs' },
   { id: 'mods', label: 'Mods' },
   { id: 'console', label: 'Console' },
 ];

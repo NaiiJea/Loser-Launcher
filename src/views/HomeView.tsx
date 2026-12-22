@@ -1,10 +1,8 @@
 import { useMemo } from 'react';
 import {
   AlertTriangle,
-  Download,
   FolderOpen,
   LayoutGrid,
-  Loader2,
   Play,
   Plus,
   SlidersHorizontal,
@@ -17,20 +15,14 @@ import type {
   Instance,
   LaunchState,
   NavTab,
-  SignaturePack,
-  SignatureProgressEvent,
 } from '../types/launcher';
 
 interface HomeViewProps {
   instances: Instance[];
   selectedInstance: Instance | null;
-  packs: SignaturePack[];
-  installingPackIds: Set<string>;
-  packProgress: Record<string, SignatureProgressEvent>;
   onSelectInstance: (id: string) => void;
   onNewInstance: () => void;
   onEditInstance: (inst: Instance) => void;
-  onInstallPack: (pack: SignaturePack) => void;
   onLaunch: (id: string) => void;
   onKill: () => void;
   onOpenFolder: (id: string) => void;
@@ -44,13 +36,9 @@ const MAX_CAROUSEL_CARDS = 4;
 export function HomeView({
   instances,
   selectedInstance,
-  packs,
-  installingPackIds,
-  packProgress,
   onSelectInstance,
   onNewInstance,
   onEditInstance,
-  onInstallPack,
   onLaunch,
   onKill,
   onOpenFolder,
@@ -83,9 +71,7 @@ export function HomeView({
 
   const heroBanner = selectedInstance
     ? getVersionBanner(selectedInstance.mcVersion)
-    : packs[0]
-      ? getVersionBanner(packs[0].mcVersion)
-      : null;
+    : null;
 
   const carouselInstances = useMemo(() => {
     if (instances.length <= MAX_CAROUSEL_CARDS) return instances;
@@ -244,7 +230,7 @@ export function HomeView({
                 No Profile
               </h1>
               <p className="mt-3 text-[14px] font-medium text-zinc-300/85">
-                Create a new profile or install a signature pack to get started.
+                Create a new profile to get started.
               </p>
               <div className="mt-7 flex items-center gap-2.5">
                 <button
@@ -264,104 +250,48 @@ export function HomeView({
       {/* Bottom Profile Artwork Carousel + Grid Button */}
       <div className="relative z-10 flex items-end gap-3 px-10 md:px-14 pb-8 pt-2">
         <div className="flex min-w-0 items-center gap-3 overflow-x-auto pb-0.5">
-          {instances.length > 0
-            ? carouselInstances.map((inst) => {
-                const active = selectedInstance?.id === inst.id;
-                const banner = getVersionBanner(inst.mcVersion);
-                return (
-                  <button
-                    key={inst.id}
-                    type="button"
-                    onClick={() => onSelectInstance(inst.id)}
-                    className={`group relative h-[94px] w-[184px] sm:w-[206px] shrink-0 overflow-hidden rounded-[14px] text-left transition-all duration-150 cursor-pointer ${
-                      active
-                        ? 'border border-white/95 opacity-100 shadow-[0_10px_30px_rgba(0,0,0,0.65)]'
-                        : 'border border-white/[0.14] opacity-72 hover:opacity-100 hover:border-white/45'
-                    }`}
-                    aria-pressed={active}
-                    aria-label={`Select profile ${inst.name}`}
-                  >
-                    <VersionBanner
-                      src={banner.src}
-                      fallbackSrc={banner.fallbackSrc}
-                      scrim="none"
-                      className="absolute inset-0"
-                      imgClassName="transition-transform duration-300 group-hover:scale-105"
-                    />
-                    <div
-                      aria-hidden="true"
-                      className="pointer-events-none absolute inset-0"
-                      style={{
-                        background:
-                          'linear-gradient(180deg, rgba(5,5,5,0.06) 0%, rgba(5,5,5,0.42) 55%, rgba(5,5,5,0.92) 100%)',
-                      }}
-                    />
-                    <div className="relative z-10 flex h-full flex-col justify-end p-3">
-                      <div className="truncate text-[13px] font-bold text-white leading-tight drop-shadow-[0_1px_6px_rgba(0,0,0,0.8)]">
-                        {inst.name}
-                      </div>
-                      <div className="mt-0.5 truncate text-[10.5px] font-medium text-zinc-300/90 tabular-nums">
-                        {inst.mcVersion} · {inst.loader}
-                      </div>
-                    </div>
-                  </button>
-                );
-              })
-            : packs.slice(0, MAX_CAROUSEL_CARDS).map((pack) => {
-                const installing = installingPackIds.has(pack.id);
-                const pct = packProgress[pack.id]?.percent ?? 0;
-                const banner = getVersionBanner(pack.mcVersion);
-                return (
-                  <button
-                    key={pack.id}
-                    type="button"
-                    disabled={installing}
-                    onClick={() => onInstallPack(pack)}
-                    className="group relative h-[94px] w-[184px] sm:w-[206px] shrink-0 overflow-hidden rounded-[14px] border border-white/[0.14] text-left opacity-85 hover:opacity-100 hover:border-white/45 transition-all duration-150 disabled:opacity-65 cursor-pointer"
-                  >
-                    <VersionBanner
-                      src={banner.src}
-                      fallbackSrc={banner.fallbackSrc}
-                      scrim="none"
-                      className="absolute inset-0"
-                      imgClassName="transition-transform duration-300 group-hover:scale-105"
-                    />
-                    <div
-                      aria-hidden="true"
-                      className="pointer-events-none absolute inset-0"
-                      style={{
-                        background:
-                          'linear-gradient(180deg, rgba(5,5,5,0.08) 0%, rgba(5,5,5,0.48) 55%, rgba(5,5,5,0.92) 100%)',
-                      }}
-                    />
-                    <div className="relative z-10 flex h-full flex-col justify-between p-3">
-                      <div className="flex justify-end">
-                        <span className="inline-flex h-5 items-center gap-1 rounded-full border border-white/20 bg-black/55 backdrop-blur-sm px-2 text-[9.5px] font-semibold uppercase tracking-wider text-white tabular-nums">
-                          {installing ? (
-                            <>
-                              <Loader2 className="h-2.5 w-2.5 animate-spin" />
-                              {pct}%
-                            </>
-                          ) : (
-                            <>
-                              <Download className="h-2.5 w-2.5" />
-                              Install
-                            </>
-                          )}
-                        </span>
-                      </div>
-                      <div>
-                        <div className="truncate text-[13px] font-bold text-white leading-tight">
-                          {pack.name}
-                        </div>
-                        <div className="mt-0.5 truncate text-[10.5px] font-medium text-zinc-300/90 tabular-nums">
-                          {pack.mcVersion} · {pack.loader}
-                        </div>
-                      </div>
-                    </div>
-                  </button>
-                );
-              })}
+          {carouselInstances.map((inst) => {
+            const active = selectedInstance?.id === inst.id;
+            const banner = getVersionBanner(inst.mcVersion);
+            return (
+              <button
+                key={inst.id}
+                type="button"
+                onClick={() => onSelectInstance(inst.id)}
+                className={`group relative h-[94px] w-[184px] sm:w-[206px] shrink-0 overflow-hidden rounded-[14px] text-left transition-all duration-150 cursor-pointer ${
+                  active
+                    ? 'border border-white/95 opacity-100 shadow-[0_10px_30px_rgba(0,0,0,0.65)]'
+                    : 'border border-white/[0.14] opacity-72 hover:opacity-100 hover:border-white/45'
+                }`}
+                aria-pressed={active}
+                aria-label={`Select profile ${inst.name}`}
+              >
+                <VersionBanner
+                  src={banner.src}
+                  fallbackSrc={banner.fallbackSrc}
+                  scrim="none"
+                  className="absolute inset-0"
+                  imgClassName="transition-transform duration-300 group-hover:scale-105"
+                />
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0"
+                  style={{
+                    background:
+                      'linear-gradient(180deg, rgba(5,5,5,0.06) 0%, rgba(5,5,5,0.42) 55%, rgba(5,5,5,0.92) 100%)',
+                  }}
+                />
+                <div className="relative z-10 flex h-full flex-col justify-end p-3">
+                  <div className="truncate text-[13px] font-bold text-white leading-tight drop-shadow-[0_1px_6px_rgba(0,0,0,0.8)]">
+                    {inst.name}
+                  </div>
+                  <div className="mt-0.5 truncate text-[10.5px] font-medium text-zinc-300/90 tabular-nums">
+                    {inst.mcVersion} · {inst.loader}
+                  </div>
+                </div>
+              </button>
+            );
+          })}
         </div>
 
         {/* Compact Grid Button opening Profiles */}
