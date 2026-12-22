@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Check,
   Download,
@@ -26,6 +26,7 @@ interface SettingsViewProps {
   onAccountsChanged: () => void;
   onOpenMsLogin: () => void;
   onSaveSettings: (s: LauncherSettings) => Promise<void>;
+  onDiscordRpcChanged: (enabled: boolean) => void;
   onNotify: (msg: string, type?: 'info' | 'error') => void;
 }
 
@@ -52,6 +53,7 @@ export function SettingsView({
   onAccountsChanged,
   onOpenMsLogin,
   onSaveSettings,
+  onDiscordRpcChanged,
   onNotify,
 }: SettingsViewProps) {
   const [draft, setDraft] = useState<LauncherSettings>(settings);
@@ -65,6 +67,15 @@ export function SettingsView({
   const [offlineName, setOfflineName] = useState('');
   const [refreshingSession, setRefreshingSession] = useState(false);
   const [rpcStatus, setRpcStatus] = useState<DiscordRpcStatus | null>(null);
+  const rpcRefreshTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (rpcRefreshTimerRef.current !== null) {
+        window.clearTimeout(rpcRefreshTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     setDraft(settings);
@@ -539,7 +550,15 @@ export function SettingsView({
                   setDraft((d) => ({ ...d, discordRpcEnabled: next }));
                   try {
                     const updated = await api.setDiscordRpcEnabled(next);
+                    onDiscordRpcChanged(next);
                     setRpcStatus(updated);
+                    if (rpcRefreshTimerRef.current !== null) {
+                      window.clearTimeout(rpcRefreshTimerRef.current);
+                    }
+                    rpcRefreshTimerRef.current = window.setTimeout(() => {
+                      rpcRefreshTimerRef.current = null;
+                      refreshRpcStatus();
+                    }, 350);
                     onNotify(next ? 'Discord RPC enabled' : 'Discord RPC disabled');
                   } catch (err) {
                     setDraft((d) => ({ ...d, discordRpcEnabled: !next }));

@@ -459,6 +459,7 @@ fn pick_log_export_path(default_file_name: &str) -> Result<Option<PathBuf>, Stri
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let script = concat!(
+            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; ",
             "Add-Type -AssemblyName System.Windows.Forms; ",
             "$d = New-Object System.Windows.Forms.SaveFileDialog; ",
             "$d.Title = 'Export Console Log'; ",
@@ -609,6 +610,7 @@ pub async fn pick_java_executable() -> LauncherResult<Option<String>> {
             use std::os::windows::process::CommandExt;
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             let script = concat!(
+                "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; ",
                 "Add-Type -AssemblyName System.Windows.Forms; ",
                 "$d = New-Object System.Windows.Forms.OpenFileDialog; ",
                 "$d.Title = 'Select Java Executable'; ",
@@ -786,7 +788,7 @@ pub fn set_discord_rpc_enabled(
     state: State<'_, AppState>,
     enabled: bool,
 ) -> LauncherResult<DiscordRpcStatus> {
-    let mut settings = load_settings(&state.paths).unwrap_or_default();
+    let mut settings = load_settings(&state.paths)?;
     settings.discord_rpc_enabled = enabled;
     let saved = save_settings_disk(&state.paths, &settings)?;
     state.discord_rpc.set_enabled(saved.discord_rpc_enabled);
