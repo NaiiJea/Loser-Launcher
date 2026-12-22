@@ -101,8 +101,10 @@ pub async fn install_launcher_impl(
             }
         })
         .collect();
-    let temp_path =
-        std::env::temp_dir().join(format!("loser-launcher-{}-{safe_asset_name}", Uuid::new_v4()));
+    let temp_path = std::env::temp_dir().join(format!(
+        "loser-launcher-{}-{safe_asset_name}",
+        Uuid::new_v4()
+    ));
     let temp_guard = TempFileGuard::new(temp_path);
 
     // 1. Stream download to %TEMP% with byte-progress events.
@@ -225,8 +227,8 @@ async fn download_asset(
     );
 
     while let Some(chunk_res) = stream.next().await {
-        let chunk = chunk_res
-            .map_err(|e| InstallerError::Network(format!("Stream interrupted: {e}")))?;
+        let chunk =
+            chunk_res.map_err(|e| InstallerError::Network(format!("Stream interrupted: {e}")))?;
         file.write_all(&chunk).await?;
         downloaded += chunk.len() as u64;
 
@@ -236,8 +238,8 @@ async fn download_asset(
             35.0
         };
 
-        let should_emit = last_emit.elapsed() >= Duration::from_millis(80)
-            || (pct - last_percent).abs() >= 1.0;
+        let should_emit =
+            last_emit.elapsed() >= Duration::from_millis(80) || (pct - last_percent).abs() >= 1.0;
         if should_emit {
             let msg = if total_bytes > 0 {
                 format!(
@@ -258,7 +260,12 @@ async fn download_asset(
     }
 
     file.flush().await?;
-    emit_progress(app, "downloading", 70.0, format!("Downloaded {asset_name}."));
+    emit_progress(
+        app,
+        "downloading",
+        70.0,
+        format!("Downloaded {asset_name}."),
+    );
     Ok(())
 }
 
@@ -287,9 +294,7 @@ async fn verify_checksum(
         .map_err(|e| InstallerError::InvalidChecksum(format!("Failed to read checksum: {e}")))?;
 
     let expected = parse_expected_sha256(&body, asset_name).ok_or_else(|| {
-        InstallerError::InvalidChecksum(format!(
-            "No valid SHA-256 digest found for {asset_name}"
-        ))
+        InstallerError::InvalidChecksum(format!("No valid SHA-256 digest found for {asset_name}"))
     })?;
 
     let path_owned = file_path.to_path_buf();

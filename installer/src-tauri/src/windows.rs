@@ -72,7 +72,14 @@ pub fn validate_install_dir(install_dir: &Path) -> Result<(), InstallerError> {
     if let Ok(user_profile) = std::env::var("USERPROFILE") {
         if !user_profile.trim().is_empty() {
             let base = PathBuf::from(user_profile.trim());
-            for sub in ["Desktop", "Downloads", "Documents", "Pictures", "Videos", "Music"] {
+            for sub in [
+                "Desktop",
+                "Downloads",
+                "Documents",
+                "Pictures",
+                "Videos",
+                "Music",
+            ] {
                 forbidden.push(base.join(sub));
             }
             forbidden.push(base);
@@ -234,7 +241,10 @@ fn read_registry_version(install_dir: &Path) -> Option<String> {
     let key = hkcu.open_subkey(UNINSTALL_REG_SUBKEY).ok()?;
 
     if let Ok(location) = key.get_value::<String, _>("InstallLocation") {
-        let reg_norm = location.trim().trim_end_matches(['\\', '/']).to_ascii_lowercase();
+        let reg_norm = location
+            .trim()
+            .trim_end_matches(['\\', '/'])
+            .to_ascii_lowercase();
         let dir_norm = install_dir
             .to_string_lossy()
             .trim()
@@ -464,8 +474,9 @@ pub fn spawn_detached(exe_path: &Path) -> Result<(), InstallerError> {
         cmd.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
     }
 
-    cmd.spawn()
-        .map_err(|e| InstallerError::Launch(format!("Failed to start {}: {e}", exe_path.display())))?;
+    cmd.spawn().map_err(|e| {
+        InstallerError::Launch(format!("Failed to start {}: {e}", exe_path.display()))
+    })?;
 
     Ok(())
 }

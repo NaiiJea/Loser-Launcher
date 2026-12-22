@@ -398,7 +398,11 @@ impl AccountManager {
 
         let mut state = self.read_state_unlocked()?;
         if !removed {
-            if let Some(pos) = state.offline_accounts.iter().position(|a| a.id == account_id) {
+            if let Some(pos) = state
+                .offline_accounts
+                .iter()
+                .position(|a| a.id == account_id)
+            {
                 state.offline_accounts.remove(pos);
                 removed = true;
             }
@@ -451,7 +455,9 @@ impl AccountManager {
                     let _guard = self.io_lock.lock().unwrap_or_else(|e| e.into_inner());
                     self.msa_db()
                         .load_from_uuid(uuid)
-                        .map_err(|e| LauncherError::Auth(format!("Failed to read account DB: {e}")))?
+                        .map_err(|e| {
+                            LauncherError::Auth(format!("Failed to read account DB: {e}"))
+                        })?
                         .ok_or_else(|| {
                             LauncherError::Auth(
                                 "Microsoft account credentials missing. Please sign in again."
@@ -524,7 +530,9 @@ pub async fn start_ms_login(
     .await?;
 
     if !state.accounts.is_login_generation_current(generation) {
-        return Err(LauncherError::Auth("Microsoft sign-in was cancelled.".into()));
+        return Err(LauncherError::Auth(
+            "Microsoft sign-in was cancelled.".into(),
+        ));
     }
 
     let response = DeviceCodeResponse {
@@ -611,7 +619,10 @@ mod tests {
 
     #[test]
     fn offline_uuid_matches_minecraft_md5_v3_spec() {
-        assert_eq!(offline_uuid("Steve"), "5627dd98-e6be-3c21-b8a8-e92344183641");
+        assert_eq!(
+            offline_uuid("Steve"),
+            "5627dd98-e6be-3c21-b8a8-e92344183641"
+        );
         let u = offline_uuid("Steve");
         assert_eq!(u.len(), 36);
         assert_eq!(&u[14..15], "3");

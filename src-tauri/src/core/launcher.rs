@@ -287,7 +287,23 @@ fn redact_jwt_tokens(input: &str) -> String {
 fn is_forbidden_windows_user_char(c: char) -> bool {
     matches!(
         c,
-        '\\' | '/' | ':' | '*' | '?' | '"' | '\'' | '<' | '>' | '|' | ',' | ';' | ')' | ']' | '}' | '\r' | '\n' | '\t'
+        '\\' | '/'
+            | ':'
+            | '*'
+            | '?'
+            | '"'
+            | '\''
+            | '<'
+            | '>'
+            | '|'
+            | ','
+            | ';'
+            | ')'
+            | ']'
+            | '}'
+            | '\r'
+            | '\n'
+            | '\t'
     )
 }
 
@@ -715,7 +731,10 @@ impl ProcessManager {
         }
         let next = {
             let mut st = self.state.lock().await;
-            if matches!(st.state, LaunchStateKind::Downloading | LaunchStateKind::Running) {
+            if matches!(
+                st.state,
+                LaunchStateKind::Downloading | LaunchStateKind::Running
+            ) {
                 return Err(LauncherError::Process(
                     "Another launch is already in progress".into(),
                 ));
@@ -803,7 +822,10 @@ impl ProcessManager {
             LaunchState {
                 state: LaunchStateKind::Running,
                 instance_id: Some(instance.id.clone()),
-                message: Some(format!("Running {} ({})", instance.name, instance.mc_version)),
+                message: Some(format!(
+                    "Running {} ({})",
+                    instance.name, instance.mc_version
+                )),
                 exit_code: None,
             },
             &state_sink,
@@ -942,9 +964,7 @@ impl ProcessManager {
                                 } else {
                                     LogLevel::INFO
                                 },
-                                line: format!(
-                                    "[Loser Launcher] Process exited with code {code:?}"
-                                ),
+                                line: format!("[Loser Launcher] Process exited with code {code:?}"),
                                 timestamp: now_ts(),
                             };
                             (st, log)
@@ -1160,8 +1180,7 @@ mod tests {
             "Debug dump: token=[REDACTED] ok"
         );
 
-        let flag_line =
-            "Args: --accessToken secret_one --userType msa --accessToken=secret_two";
+        let flag_line = "Args: --accessToken secret_one --userType msa --accessToken=secret_two";
         assert_eq!(
             redact_secrets(flag_line, &[]),
             "Args: --accessToken [REDACTED] --userType msa --accessToken=[REDACTED]"
@@ -1182,8 +1201,7 @@ mod tests {
         let jwt_line = "Payload eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c done";
         assert_eq!(redact_secrets(jwt_line, &[]), "Payload [REDACTED] done");
 
-        let paths_line =
-            r"Using Java at C:\Users\Kiyuri\AppData\Local\LoserLauncher and /home/alice/.minecraft and /Users/bob/Library";
+        let paths_line = r"Using Java at C:\Users\Kiyuri\AppData\Local\LoserLauncher and /home/alice/.minecraft and /Users/bob/Library";
         assert_eq!(
             redact_secrets(paths_line, &[]),
             r"Using Java at C:\Users\[REDACTED]\AppData\Local\LoserLauncher and /home/[REDACTED]/.minecraft and /Users/[REDACTED]/Library"
@@ -1258,20 +1276,31 @@ mod tests {
             account_type: AccountType::Offline,
         };
 
-        assert!(validate_launch_inputs(&java_path, &base_inst, &base_bundle, &base_session).is_ok());
+        assert!(
+            validate_launch_inputs(&java_path, &base_inst, &base_bundle, &base_session).is_ok()
+        );
 
         // Missing/empty/directory Java paths
-        assert!(validate_launch_inputs("   ", &base_inst, &base_bundle, &base_session)
-            .unwrap_err()
-            .to_string()
-            .contains("missing"));
         assert!(
-            validate_launch_inputs(&tmp.path().to_string_lossy(), &base_inst, &base_bundle, &base_session)
+            validate_launch_inputs("   ", &base_inst, &base_bundle, &base_session)
                 .unwrap_err()
                 .to_string()
-                .contains("directory")
+                .contains("missing")
         );
-        let missing_java = tmp.path().join("no-such-java").to_string_lossy().to_string();
+        assert!(validate_launch_inputs(
+            &tmp.path().to_string_lossy(),
+            &base_inst,
+            &base_bundle,
+            &base_session
+        )
+        .unwrap_err()
+        .to_string()
+        .contains("directory"));
+        let missing_java = tmp
+            .path()
+            .join("no-such-java")
+            .to_string_lossy()
+            .to_string();
         assert!(
             validate_launch_inputs(&missing_java, &base_inst, &base_bundle, &base_session)
                 .unwrap_err()
@@ -1293,7 +1322,9 @@ mod tests {
         // Empty profile name / zero width
         let mut bad_name = base_inst.clone();
         bad_name.name = "  ".into();
-        assert!(validate_launch_inputs(&java_path, &bad_name, &base_bundle, &base_session).is_err());
+        assert!(
+            validate_launch_inputs(&java_path, &bad_name, &base_bundle, &base_session).is_err()
+        );
 
         let mut bad_dim = base_inst.clone();
         bad_dim.width = Some(0);
@@ -1302,15 +1333,19 @@ mod tests {
         // Game dir pointing to a file
         let mut file_dir = base_inst.clone();
         file_dir.game_dir = java_path.clone();
-        assert!(validate_launch_inputs(&java_path, &file_dir, &base_bundle, &base_session)
-            .unwrap_err()
-            .to_string()
-            .contains("is a file"));
+        assert!(
+            validate_launch_inputs(&java_path, &file_dir, &base_bundle, &base_session)
+                .unwrap_err()
+                .to_string()
+                .contains("is a file")
+        );
 
         // Empty classpath / main class / username
         let mut bad_bundle = base_bundle.clone();
         bad_bundle.classpath.clear();
-        assert!(validate_launch_inputs(&java_path, &base_inst, &bad_bundle, &base_session).is_err());
+        assert!(
+            validate_launch_inputs(&java_path, &base_inst, &bad_bundle, &base_session).is_err()
+        );
 
         let mut bad_main = base_bundle.clone();
         bad_main.main_class = "  ".into();
@@ -1318,6 +1353,8 @@ mod tests {
 
         let mut bad_session = base_session.clone();
         bad_session.username = "".into();
-        assert!(validate_launch_inputs(&java_path, &base_inst, &base_bundle, &bad_session).is_err());
+        assert!(
+            validate_launch_inputs(&java_path, &base_inst, &base_bundle, &bad_session).is_err()
+        );
     }
 }

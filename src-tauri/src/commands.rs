@@ -170,7 +170,10 @@ pub fn update_instance(
 }
 
 #[tauri::command]
-pub async fn delete_instance(state: State<'_, AppState>, instance_id: String) -> LauncherResult<()> {
+pub async fn delete_instance(
+    state: State<'_, AppState>,
+    instance_id: String,
+) -> LauncherResult<()> {
     let current = state.process.get_state().await;
     if matches!(
         current.state,
@@ -191,7 +194,11 @@ pub fn open_instance_folder(
     instance_id: String,
 ) -> LauncherResult<()> {
     let inst = state.instances.get(&instance_id)?;
-    open_dir_os(&app, Path::new(&inst.game_dir), &state.paths.instances_root())
+    open_dir_os(
+        &app,
+        Path::new(&inst.game_dir),
+        &state.paths.instances_root(),
+    )
 }
 
 #[tauri::command]
@@ -296,14 +303,12 @@ pub async fn launch_instance(
                 (info.path.clone(), info)
             }
             None => {
-                let target_java_major = inst.java_major_override.unwrap_or(bundle.java_major_version);
-                let java = ensure_java_for_version(
-                    &state.http,
-                    &state.paths,
-                    target_java_major,
-                    &p_sink,
-                )
-                .await?;
+                let target_java_major = inst
+                    .java_major_override
+                    .unwrap_or(bundle.java_major_version);
+                let java =
+                    ensure_java_for_version(&state.http, &state.paths, target_java_major, &p_sink)
+                        .await?;
                 (java.path.clone(), java)
             }
         };
@@ -311,10 +316,7 @@ pub async fn launch_instance(
         let java_log_line = redact_secrets(
             &format!(
                 "[Loser Launcher] Using Java {} ({} {}) at {}",
-                java_info.major_version,
-                java_info.vendor,
-                java_info.version_string,
-                java_path
+                java_info.major_version, java_info.vendor, java_info.version_string, java_path
             ),
             &session_secrets,
         );
@@ -493,10 +495,7 @@ fn pick_log_export_path(default_file_name: &str) -> Result<Option<PathBuf>, Stri
             .output()
             .map_err(|e| format!("Failed to open save dialog: {e}"))?;
         if !output.status.success() {
-            return Err(format!(
-                "Save dialog exited with status {}",
-                output.status
-            ));
+            return Err(format!("Save dialog exited with status {}", output.status));
         }
         let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
         Ok(if path.is_empty() {
@@ -511,7 +510,18 @@ fn pick_log_export_path(default_file_name: &str) -> Result<Option<PathBuf>, Stri
             "POSIX path of (choose file name with prompt \"Export Console Log\" default name \"{default_file_name}\")"
         );
         let output = std::process::Command::new("osascript")
-            .args(["-e", "try", "-e", &script, "-e", "on error", "-e", "return \"\"", "-e", "end try"])
+            .args([
+                "-e",
+                "try",
+                "-e",
+                &script,
+                "-e",
+                "on error",
+                "-e",
+                "return \"\"",
+                "-e",
+                "end try",
+            ])
             .output()
             .map_err(|e| format!("Failed to open save dialog: {e}"))?;
         if !output.status.success() {

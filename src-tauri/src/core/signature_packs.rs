@@ -222,7 +222,9 @@ pub fn select_preferred_version(versions: Vec<Value>, loader_slug: &str) -> Opti
 
 /// Pure helper extracting `(project_id, version_id)` for all Modrinth dependencies
 /// with `dependency_type == "required"`.
-pub fn extract_required_dependencies(version_json: &Value) -> Vec<(Option<String>, Option<String>)> {
+pub fn extract_required_dependencies(
+    version_json: &Value,
+) -> Vec<(Option<String>, Option<String>)> {
     let Some(deps) = version_json.get("dependencies").and_then(|d| d.as_array()) else {
         return vec![];
     };
@@ -574,48 +576,47 @@ pub async fn install_signature_pack(
         emit_progress(
             &app,
             &pack.id,
-            format!("Downloading {} {}/{}", entry.label, processed, total_planned),
+            format!(
+                "Downloading {} {}/{}",
+                entry.label, processed, total_planned
+            ),
             processed,
             total_planned.max(1),
             false,
         );
 
-        let version_opt = match resolve_modrinth_version(
-            &state.http,
-            &entry,
-            &pack.mc_version,
-            &loader_slug,
-        )
-        .await
-        {
-            Ok(v) => v,
-            Err(err) => {
-                if entry.required {
-                    if created_new {
-                        let _ = state.instances.delete(&instance.id);
+        let version_opt =
+            match resolve_modrinth_version(&state.http, &entry, &pack.mc_version, &loader_slug)
+                .await
+            {
+                Ok(v) => v,
+                Err(err) => {
+                    if entry.required {
+                        if created_new {
+                            let _ = state.instances.delete(&instance.id);
+                        }
+                        emit_progress(
+                            &app,
+                            &pack.id,
+                            "Failed".into(),
+                            processed,
+                            total_planned.max(1),
+                            true,
+                        );
+                        return Err(err);
                     }
-                    emit_progress(
-                        &app,
-                        &pack.id,
-                        "Failed".into(),
-                        processed,
-                        total_planned.max(1),
-                        true,
-                    );
-                    return Err(err);
+                    skip_optional_mod(
+                        &state,
+                        &c_sink,
+                        &instance.id,
+                        &entry_ctx,
+                        &err.to_string(),
+                        &mut skipped_optional,
+                    )
+                    .await;
+                    continue;
                 }
-                skip_optional_mod(
-                    &state,
-                    &c_sink,
-                    &instance.id,
-                    &entry_ctx,
-                    &err.to_string(),
-                    &mut skipped_optional,
-                )
-                .await;
-                continue;
-            }
-        };
+            };
 
         let Some(selected) = version_opt else {
             if entry.required {
@@ -836,9 +837,15 @@ mod tests {
 
     #[test]
     fn parses_loader_kinds_including_ornithe() {
-        assert_eq!(parse_loader_kind("ornithe").unwrap(), ModLoaderKind::Ornithe);
+        assert_eq!(
+            parse_loader_kind("ornithe").unwrap(),
+            ModLoaderKind::Ornithe
+        );
         assert_eq!(parse_loader_kind("Fabric").unwrap(), ModLoaderKind::Fabric);
-        assert_eq!(parse_loader_kind("VANILLA").unwrap(), ModLoaderKind::Vanilla);
+        assert_eq!(
+            parse_loader_kind("VANILLA").unwrap(),
+            ModLoaderKind::Vanilla
+        );
         assert!(parse_loader_kind("forge").is_err());
         assert!(parse_loader_kind("unknown").is_err());
     }

@@ -465,10 +465,7 @@ mod tests {
             .unwrap();
         assert_eq!(updated.name, "Renamed Fabric");
         assert_eq!(updated.ram_max_mb, 6144);
-        assert_eq!(
-            updated.java_path_override.as_deref(),
-            Some("/usr/bin/java")
-        );
+        assert_eq!(updated.java_path_override.as_deref(), Some("/usr/bin/java"));
 
         // Reject empty mc_version on update
         assert!(mgr

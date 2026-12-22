@@ -43,7 +43,10 @@ pub fn loader_query_candidates(loader: &str) -> Vec<Vec<String>> {
         return vec![vec![]];
     }
     if lower == "ornithe" {
-        return vec![vec!["ornithe".into()], vec!["ornithe".into(), "fabric".into()]];
+        return vec![
+            vec!["ornithe".into()],
+            vec!["ornithe".into(), "fabric".into()],
+        ];
     }
     vec![vec![lower]]
 }
@@ -286,6 +289,9 @@ mod tests {
             loader_query_candidates("Fabric"),
             vec![vec!["fabric".to_string()]]
         );
-        assert_eq!(loader_query_candidates("Vanilla"), vec![Vec::<String>::new()]);
+        assert_eq!(
+            loader_query_candidates("Vanilla"),
+            vec![Vec::<String>::new()]
+        );
     }
 }

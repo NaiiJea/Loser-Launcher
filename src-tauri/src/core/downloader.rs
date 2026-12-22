@@ -331,13 +331,9 @@ async fn run_concurrent_downloads(
         let stage_inner = stage_name.clone();
         let sink_inner = sink.clone();
         async move {
-            let n = download_file_verified(
-                &client_inner,
-                &task.url,
-                &task.dest,
-                task.sha1.as_deref(),
-            )
-            .await?;
+            let n =
+                download_file_verified(&client_inner, &task.url, &task.dest, task.sha1.as_deref())
+                    .await?;
             let done_count = completed_inner.fetch_add(1, Ordering::Relaxed) + 1;
             let bytes_sum = bytes_inner.fetch_add(n, Ordering::Relaxed) + n;
             sink_inner(DownloadProgressEvent {
@@ -600,7 +596,8 @@ pub async fn prepare_instance_files(
     let version_dir = paths.versions_dir().join(&instance.mc_version);
     tokio::fs::create_dir_all(&version_dir).await?;
     let version_json_path = version_dir.join(format!("{}.json", instance.mc_version));
-    let version_json = load_or_fetch_json_cached(client, &meta.url, &version_json_path, None).await?;
+    let version_json =
+        load_or_fetch_json_cached(client, &meta.url, &version_json_path, None).await?;
 
     // Required Java major version (legacy versions omit javaVersion -> Java 8; Ornithe requires 17+)
     let manifest_java_major = version_json
@@ -637,7 +634,11 @@ pub async fn prepare_instance_files(
     // so loader-provided libraries take classpath precedence and avoid duplicate downloads.
     let loader_impl = get_loader(instance.loader);
     let loader_patch = loader_impl
-        .resolve_profile(client, &instance.mc_version, instance.loader_version.as_deref())
+        .resolve_profile(
+            client,
+            &instance.mc_version,
+            instance.loader_version.as_deref(),
+        )
         .await?;
 
     let natives_dir = PathBuf::from(&instance.game_dir)
@@ -960,7 +961,10 @@ mod tests {
             assert_eq!(task.url, native_url);
             assert_eq!(task.sha1.as_deref(), Some(native_sha1));
             assert_eq!(task.dest, Path::new("/libs").join(native_path));
-            assert_eq!(resolved.native_jar, Some(Path::new("/libs").join(native_path)));
+            assert_eq!(
+                resolved.native_jar,
+                Some(Path::new("/libs").join(native_path))
+            );
         }
 
         // Loader-style library without `downloads` should still synthesize Maven fallback URL.
@@ -1029,7 +1033,9 @@ mod tests {
         let mut with_both = HashSet::new();
         with_both.insert("org.slf4j:slf4j-api".to_string());
         with_both.insert("it.unimi.dsi:fastutil".to_string());
-        assert!(ornithe_missing_compat_tasks(ModLoaderKind::Ornithe, &with_both, libs_dir).is_empty());
+        assert!(
+            ornithe_missing_compat_tasks(ModLoaderKind::Ornithe, &with_both, libs_dir).is_empty()
+        );
 
         assert!(ornithe_missing_compat_tasks(ModLoaderKind::Vanilla, &empty, libs_dir).is_empty());
         assert!(ornithe_missing_compat_tasks(ModLoaderKind::Fabric, &empty, libs_dir).is_empty());
