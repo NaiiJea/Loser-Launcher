@@ -75,6 +75,8 @@ npm run tauri build
 
 Loser Launcher is licensed under the [GNU General Public License v3.0 (GPL-3.0-only)](LICENSE).
 
+> **Maintenance note:** Loser Launcher is a solo project under GPL-3.0-only. The source is open and copyleft — you are free to inspect, fork, and build it yourself under the license terms. Bug reports via [GitHub Issues](https://github.com/NaiiJea/Loser-Launcher/issues) are welcome, though external pull requests and feature requests are not actively solicited.
+
 Built with and powered by:
 - [Tauri](https://tauri.app/) & [Rust](https://www.rust-lang.org/)
 - [React](https://react.dev/) & [TypeScript](https://www.typescriptlang.org/)
