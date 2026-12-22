@@ -1,6 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Copy, Check, Download, Search, Trash2, Play, Terminal } from 'lucide-react';
-import { buildConsoleExportFilename, formatConsoleLogsForExport } from '../lib/consoleLogs';
+import { Copy, Check, Download, Search, Trash2, Play, Terminal, X } from 'lucide-react';
+import {
+  buildConsoleExportFilename,
+  capConsoleLogs,
+  countConsoleLogsByLevel,
+  filterConsoleLogs,
+  formatConsoleLogsForExport,
+  type ConsoleFilterLevel,
+} from '../lib/consoleLogs';
 import { api } from '../lib/tauri';
 import type { ConsoleLogEvent, Instance, LaunchState, LogLevel } from '../types/launcher';
 
@@ -8,6 +15,8 @@ interface ConsolePanelProps {
   logs: ConsoleLogEvent[];
   launchState?: LaunchState;
   selectedInstance?: Instance | null;
+  filterLevel?: ConsoleFilterLevel;
+  onFilterLevelChange?: (level: ConsoleFilterLevel) => void;
   onLaunch?: (id: string) => void;
   onClear: () => void;
 }
@@ -30,10 +39,20 @@ export function ConsolePanel({
   logs,
   launchState,
   selectedInstance,
+  filterLevel: controlledFilterLevel,
+  onFilterLevelChange,
   onLaunch,
   onClear,
 }: ConsolePanelProps) {
-  const [filterLevel, setFilterLevel] = useState<'ALL' | LogLevel>('ALL');
+  const [internalFilterLevel, setInternalFilterLevel] = useState<ConsoleFilterLevel>('ALL');
+  const activeFilterLevel = controlledFilterLevel ?? internalFilterLevel;
+  const setFilterLevel = (next: ConsoleFilterLevel) => {
+    if (onFilterLevelChange) {
+      onFilterLevelChange(next);
+    } else {
+      setInternalFilterLevel(next);
+    }
+  };
   const [search, setSearch] = useState('');
   const [autoScroll, setAutoScroll] = useState(true);
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'error'>('idle');
@@ -55,14 +74,12 @@ export function ConsolePanel({
     };
   }, []);
 
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return logs.filter((entry) => {
-      if (filterLevel !== 'ALL' && entry.level !== filterLevel) return false;
-      if (q && !entry.line.toLowerCase().includes(q)) return false;
-      return true;
-    });
-  }, [logs, filterLevel, search]);
+  const cappedLogs = useMemo(() => capConsoleLogs(logs), [logs]);
+  const counts = useMemo(() => countConsoleLogsByLevel(cappedLogs), [cappedLogs]);
+  const filtered = useMemo(
+    () => filterConsoleLogs(cappedLogs, activeFilterLevel, search),
+    [cappedLogs, activeFilterLevel, search]
+  );
 
   useEffect(() => {
     if (autoScroll && bottomRef.current) {
@@ -142,13 +159,18 @@ export function ConsolePanel({
               key={lvl}
               type="button"
               onClick={() => setFilterLevel(lvl)}
-              className={`rounded-[8px] px-2.5 py-1 text-[10.5px] font-medium transition-colors cursor-pointer ${
-                filterLevel === lvl
+              className={`inline-flex items-center gap-1 rounded-[8px] px-2.5 py-1 text-[10.5px] font-medium transition-colors cursor-pointer ${
+                activeFilterLevel === lvl
                   ? 'bg-white/[0.12] text-white'
                   : 'text-zinc-500 hover:text-zinc-200'
               }`}
             >
-              {lvl === 'ALL' ? 'All' : lvl === 'INFO' ? 'Info' : lvl === 'WARN' ? 'Warn' : 'Error'}
+              <span>
+                {lvl === 'ALL' ? 'All' : lvl === 'INFO' ? 'Info' : lvl === 'WARN' ? 'Warn' : 'Error'}
+              </span>
+              {counts[lvl] > 0 && (
+                <span className="tabular-nums text-[9.5px] opacity-65">{counts[lvl]}</span>
+              )}
             </button>
           ))}
         </div>
@@ -160,8 +182,20 @@ export function ConsolePanel({
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Filter logs"
-            className="h-7 w-full rounded-[9px] bg-white/[0.04] pl-8 pr-2.5 text-[11.5px] text-zinc-100 placeholder:text-zinc-500 focus:bg-white/[0.07] focus:outline-none transition-colors"
+            className={`h-7 w-full rounded-[9px] bg-white/[0.04] pl-8 text-[11.5px] text-zinc-100 placeholder:text-zinc-500 focus:bg-white/[0.07] focus:outline-none transition-colors ${
+              search ? 'pr-7' : 'pr-2.5'
+            }`}
           />
+          {search && (
+            <button
+              type="button"
+              onClick={() => setSearch('')}
+              aria-label="Clear search"
+              className="absolute right-2 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-200 transition-colors cursor-pointer"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          )}
         </div>
 
         <div className="ml-auto flex items-center gap-1.5">
@@ -247,18 +281,38 @@ export function ConsolePanel({
             <div className="flex h-11 w-11 items-center justify-center rounded-[14px] bg-white/[0.04] text-zinc-400">
               <Terminal className="h-4 w-4" strokeWidth={1.6} />
             </div>
-            <span className="text-[12.5px] font-medium text-zinc-500">
-              {launchState ? `${launchState.state} — no output` : 'No output'}
-            </span>
-            {canQuickLaunch && selectedInstance && onLaunch && (
-              <button
-                type="button"
-                onClick={() => onLaunch(selectedInstance.id)}
-                className="bento-btn-accent inline-flex h-8 items-center gap-1.5 rounded-[9px] px-4 text-[11.5px] font-bold cursor-pointer"
-              >
-                <Play className="h-3 w-3 fill-current" />
-                Launch {selectedInstance.name}
-              </button>
+            {cappedLogs.length > 0 ? (
+              <>
+                <span className="text-[12.5px] font-medium text-zinc-500">
+                  No matching logs
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFilterLevel('ALL');
+                    setSearch('');
+                  }}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-[9px] bg-white/[0.08] px-3.5 text-[11.5px] font-medium text-zinc-200 hover:bg-white/[0.14] hover:text-white transition-colors cursor-pointer"
+                >
+                  Reset filters
+                </button>
+              </>
+            ) : (
+              <>
+                <span className="text-[12.5px] font-medium text-zinc-500">
+                  {launchState ? `${launchState.state} — no output` : 'No output'}
+                </span>
+                {canQuickLaunch && selectedInstance && onLaunch && (
+                  <button
+                    type="button"
+                    onClick={() => onLaunch(selectedInstance.id)}
+                    className="bento-btn-accent inline-flex h-8 items-center gap-1.5 rounded-[9px] px-4 text-[11.5px] font-bold cursor-pointer"
+                  >
+                    <Play className="h-3 w-3 fill-current" />
+                    Launch {selectedInstance.name}
+                  </button>
+                )}
+              </>
             )}
           </div>
         ) : (
