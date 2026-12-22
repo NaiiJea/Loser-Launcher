@@ -15,6 +15,8 @@ const OP_FRAME: u32 = 1;
 const OP_CLOSE: u32 = 2;
 
 const RECONNECT_INTERVAL: Duration = Duration::from_secs(15);
+const SYNC_WAIT_TIMEOUT: Duration = Duration::from_millis(600);
+const SHUTDOWN_WAIT_TIMEOUT: Duration = Duration::from_millis(500);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DiscordPresence {
@@ -53,7 +55,7 @@ impl DiscordPresence {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DiscordRpcStatus {
     pub enabled: bool,
@@ -62,10 +64,17 @@ pub struct DiscordRpcStatus {
     pub last_error: Option<String>,
 }
 
+pub type DiscordStatusSink = Arc<dyn Fn(DiscordRpcStatus) + Send + Sync>;
+
 enum RpcCommand {
-    SetEnabled(bool),
+    SetEnabled {
+        enabled: bool,
+        ack: Option<Sender<()>>,
+    },
     SetPresence(DiscordPresence),
-    Shutdown,
+    Shutdown {
+        ack: Option<Sender<()>>,
+    },
 }
 
 fn current_unix_secs() -> u64 {
@@ -271,6 +280,10 @@ pub struct DiscordRpcManager {
 
 impl DiscordRpcManager {
     pub fn new(initial_enabled: bool) -> Self {
+        Self::new_with_listener(initial_enabled, None)
+    }
+
+    pub fn new_with_listener(initial_enabled: bool, listener: Option<DiscordStatusSink>) -> Self {
         let initial_presence = DiscordPresence::idle_now();
         let status = Arc::new(Mutex::new(DiscordRpcStatus {
             enabled: initial_enabled,
@@ -298,15 +311,32 @@ impl DiscordRpcManager {
                                    connected: bool,
                                    presence: &DiscordPresence,
                                    last_error: Option<String>| {
-                    if let Ok(mut guard) = status_ref.lock() {
-                        guard.enabled = enabled;
-                        guard.connected = connected;
-                        guard.presence = if enabled {
+                    let next_status = DiscordRpcStatus {
+                        enabled,
+                        connected,
+                        presence: if enabled {
                             presence.summary()
                         } else {
                             "Disabled".to_string()
-                        };
-                        guard.last_error = last_error;
+                        },
+                        last_error,
+                    };
+
+                    let changed = if let Ok(mut guard) = status_ref.lock() {
+                        if *guard != next_status {
+                            *guard = next_status.clone();
+                            true
+                        } else {
+                            false
+                        }
+                    } else {
+                        false
+                    };
+
+                    if changed {
+                        if let Some(sink) = listener.as_ref() {
+                            sink(next_status);
+                        }
                     }
                 };
 
@@ -364,19 +394,24 @@ impl DiscordRpcManager {
                     };
 
                     match msg {
-                        Some(RpcCommand::SetEnabled(next_enabled)) => {
-                            if enabled == next_enabled {
-                                continue;
-                            }
-                            enabled = next_enabled;
-                            if enabled {
-                                last_attempt = None;
-                                try_connect_and_send(&mut conn, &mut last_attempt, &presence);
-                            } else {
-                                if let Some(c) = conn.take() {
-                                    c.clear_and_close();
+                        Some(RpcCommand::SetEnabled {
+                            enabled: next_enabled,
+                            ack,
+                        }) => {
+                            if enabled != next_enabled {
+                                enabled = next_enabled;
+                                if enabled {
+                                    last_attempt = None;
+                                    try_connect_and_send(&mut conn, &mut last_attempt, &presence);
+                                } else {
+                                    if let Some(c) = conn.take() {
+                                        c.clear_and_close();
+                                    }
+                                    sync_status(false, false, &presence, None);
                                 }
-                                sync_status(false, false, &presence, None);
+                            }
+                            if let Some(ack_tx) = ack {
+                                let _ = ack_tx.send(());
                             }
                         }
                         Some(RpcCommand::SetPresence(next_presence)) => {
@@ -387,11 +422,14 @@ impl DiscordRpcManager {
                                 sync_status(false, false, &presence, None);
                             }
                         }
-                        Some(RpcCommand::Shutdown) => {
+                        Some(RpcCommand::Shutdown { ack }) => {
                             if let Some(c) = conn.take() {
                                 c.clear_and_close();
                             }
                             sync_status(enabled, false, &presence, None);
+                            if let Some(ack_tx) = ack {
+                                let _ = ack_tx.send(());
+                            }
                             break;
                         }
                         None => {
@@ -407,17 +445,29 @@ impl DiscordRpcManager {
     }
 
     pub fn set_enabled(&self, enabled: bool) {
-        if let Ok(mut guard) = self.status.lock() {
-            guard.enabled = enabled;
-            if !enabled {
-                guard.connected = false;
-                guard.presence = "Disabled".to_string();
-                guard.last_error = None;
-            } else {
-                guard.last_error = None;
+        let (ack_tx, ack_rx) = mpsc::channel();
+        let synced = self
+            .tx
+            .send(RpcCommand::SetEnabled {
+                enabled,
+                ack: Some(ack_tx),
+            })
+            .is_ok()
+            && ack_rx.recv_timeout(SYNC_WAIT_TIMEOUT).is_ok();
+
+        if !synced {
+            if let Ok(mut guard) = self.status.lock() {
+                guard.enabled = enabled;
+                if !enabled {
+                    guard.connected = false;
+                    guard.presence = "Disabled".to_string();
+                    guard.last_error = None;
+                } else if guard.presence == "Disabled" {
+                    guard.presence = "In the menus".to_string();
+                    guard.last_error = None;
+                }
             }
         }
-        let _ = self.tx.send(RpcCommand::SetEnabled(enabled));
     }
 
     pub fn set_idle(&self) {
@@ -435,7 +485,14 @@ impl DiscordRpcManager {
     }
 
     pub fn shutdown(&self) {
-        let _ = self.tx.send(RpcCommand::Shutdown);
+        let (ack_tx, ack_rx) = mpsc::channel();
+        if self
+            .tx
+            .send(RpcCommand::Shutdown { ack: Some(ack_tx) })
+            .is_ok()
+        {
+            let _ = ack_rx.recv_timeout(SHUTDOWN_WAIT_TIMEOUT);
+        }
     }
 
     pub fn status(&self) -> DiscordRpcStatus {
@@ -518,5 +575,56 @@ mod tests {
         assert!(!st.connected);
         assert_eq!(st.presence, "Disabled");
         mgr.shutdown();
+    }
+
+    #[test]
+    fn presence_summary_uses_english_strings() {
+        let idle = DiscordPresence::Idle { started_at: 1 };
+        assert_eq!(idle.summary(), "In the menus");
+
+        let playing = DiscordPresence::Playing {
+            instance_name: "Loser Lite".into(),
+            loader: "".into(),
+            mc_version: "1.21.4".into(),
+            started_at: 2,
+        };
+        assert_eq!(playing.summary(), "Playing Loser Lite");
+
+        let payload: Value =
+            serde_json::from_str(&build_activity_payload(&playing, 7, "n3")).unwrap();
+        assert_eq!(payload["args"]["activity"]["details"], "Playing Loser Lite");
+        assert_eq!(payload["args"]["activity"]["state"], "MC 1.21.4");
+    }
+
+    #[test]
+    fn toggle_and_shutdown_sync_status_and_notify_listener() {
+        let events = Arc::new(Mutex::new(Vec::<DiscordRpcStatus>::new()));
+        let events_ref = events.clone();
+        let sink: DiscordStatusSink = Arc::new(move |status| {
+            events_ref.lock().unwrap().push(status);
+        });
+
+        let mgr = DiscordRpcManager::new_with_listener(false, Some(sink));
+        mgr.set_enabled(true);
+        let enabled_status = mgr.status();
+        assert!(enabled_status.enabled);
+        assert_eq!(enabled_status.presence, "In the menus");
+        assert!(enabled_status.connected || enabled_status.last_error.is_some());
+
+        mgr.set_enabled(false);
+        let disabled_status = mgr.status();
+        assert!(!disabled_status.enabled);
+        assert!(!disabled_status.connected);
+        assert_eq!(disabled_status.presence, "Disabled");
+        assert!(disabled_status.last_error.is_none());
+
+        mgr.shutdown();
+        mgr.shutdown();
+
+        let recorded = events.lock().unwrap();
+        assert!(recorded.iter().any(|s| s.enabled));
+        assert!(recorded
+            .iter()
+            .any(|s| !s.enabled && !s.connected && s.presence == "Disabled"));
     }
 }

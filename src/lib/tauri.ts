@@ -57,6 +57,7 @@ const mockListeners: {
   msComplete: Set<EventCallback<Account>>;
   msError: Set<EventCallback<MsAuthErrorEvent>>;
   signatureProgress: Set<EventCallback<SignatureProgressEvent>>;
+  discordRpc: Set<EventCallback<DiscordRpcStatus>>;
 } = {
   download: new Set(),
   console: new Set(),
@@ -64,7 +65,12 @@ const mockListeners: {
   msComplete: new Set(),
   msError: new Set(),
   signatureProgress: new Set(),
+  discordRpc: new Set(),
 };
+
+function emitMockDiscordRpc(status: DiscordRpcStatus) {
+  mockListeners.discordRpc.forEach((cb) => cb(status));
+}
 
 function emitMockSignatureProgress(ev: SignatureProgressEvent) {
   mockListeners.signatureProgress.forEach((cb) => cb(ev));
@@ -1143,6 +1149,12 @@ export const api = {
       discordRpcEnabled: settings.discordRpcEnabled,
     };
     writeStorage(STORAGE_KEYS.settings, sanitized);
+    emitMockDiscordRpc({
+      enabled: sanitized.discordRpcEnabled,
+      connected: false,
+      presence: sanitized.discordRpcEnabled ? 'In the menus' : 'Disabled',
+      lastError: null,
+    });
     return sanitized;
   },
 
@@ -1153,7 +1165,7 @@ export const api = {
     return {
       enabled: settings.discordRpcEnabled,
       connected: false,
-      presence: settings.discordRpcEnabled ? 'In den Menüs' : 'Disabled',
+      presence: settings.discordRpcEnabled ? 'In the menus' : 'Disabled',
       lastError: null,
     };
   },
@@ -1165,11 +1177,23 @@ export const api = {
     const current = { ...DEFAULT_SETTINGS, ...readStorage(STORAGE_KEYS.settings, DEFAULT_SETTINGS) };
     const updated: LauncherSettings = { ...current, discordRpcEnabled: enabled };
     writeStorage(STORAGE_KEYS.settings, updated);
-    return {
+    const status: DiscordRpcStatus = {
       enabled,
       connected: false,
-      presence: enabled ? 'In den Menüs' : 'Disabled',
+      presence: enabled ? 'In the menus' : 'Disabled',
       lastError: null,
+    };
+    emitMockDiscordRpc(status);
+    return status;
+  },
+
+  async onDiscordRpcStatus(cb: EventCallback<DiscordRpcStatus>): Promise<UnlistenFn> {
+    if (isTauriRuntime()) {
+      return listen<DiscordRpcStatus>('discord-rpc-status', (ev) => cb(ev.payload));
+    }
+    mockListeners.discordRpc.add(cb);
+    return () => {
+      mockListeners.discordRpc.delete(cb);
     };
   },
 
