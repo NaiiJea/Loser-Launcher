@@ -1,6 +1,22 @@
 # Changelog
 
-## [Unreleased]
+## [1.0.0-beta.3] - 2026-12-22
+
+### Added
+- Per-pack `javaMajor` override support in `signature_packs.json` (Java 17+ for `Loser PvP 1.8.9`).
+- Strict `1.8.9` game-version filtering for Ornithe / `osl` dependency resolution.
+- Pinned `lithium` to `mc26.4-0.27.1-fabric` for `26.4.1` signature packs (`Loser SMP+` and `Loser Lite`).
+
+### Changed
+- Rebuilt and verified all four signature packs (`Loser PvP 1.8.9`, `Loser Modern PvP`, `Loser SMP+`, `Loser Lite`) against current Modrinth compatibility.
+- Removed `e4mc` from `Loser SMP+` defaults pending a confirmed `26.4.1` release.
+- Refined atmospheric UI polish, typography, borders, and layout consistency across Settings, Console, and main views.
+- Synchronized all version manifests (`package.json`, `package-lock.json`, `tauri.conf.json`, `Cargo.toml`, `Cargo.lock`) to `1.0.0-beta.3`.
+
+### Fixed
+- Fixed `Loser PvP 1.8.9` installation failure caused by the outdated Modrinth slug `legacy-lwjgl3` (updated to `moehreag-legacy-lwjgl3`).
+- Avoided the `lithium` `0.27.0` Mixin crash on Minecraft `26.4.1`.
+- Preserved `MPL-2.0` license metadata in `package.json` as well as the Mojang/Microsoft disclaimer and quick links (`GitHub`, `Privacy`, `Security`) in `SettingsView`.
 
 ## [1.0.0-beta.2] - 2026-12-21
 
