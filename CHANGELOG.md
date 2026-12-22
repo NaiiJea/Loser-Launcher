@@ -1,0 +1,29 @@
+# Changelog
+
+## [1.0.0-beta.5](https://github.com/NaiiJea/Loser-Launcher/compare/v1.0.0-beta.4...v1.0.0-beta.5) (2026-12-22)
+
+
+### Features
+
+* add custom bootstrapper installer and update LL icon ([#11](https://github.com/NaiiJea/Loser-Launcher/issues/11)) ([9f2f385](https://github.com/NaiiJea/Loser-Launcher/commit/9f2f385249c9556de046a363e1fe1e9639f2ee27))
+* add java runtime selector and path override ([#18](https://github.com/NaiiJea/Loser-Launcher/issues/18)) ([e618d44](https://github.com/NaiiJea/Loser-Launcher/commit/e618d44aef3b9a64f1c50065b79ce76192402d78))
+* add optional local Discord Rich Presence IPC client ([#23](https://github.com/NaiiJea/Loser-Launcher/issues/23)) ([671f250](https://github.com/NaiiJea/Loser-Launcher/commit/671f2507cec987264a042cd8325fa8a9dc80f4ea))
+* add redacted console log copy and export ([#22](https://github.com/NaiiJea/Loser-Launcher/issues/22)) ([6dd55fa](https://github.com/NaiiJea/Loser-Launcher/commit/6dd55fa6e4a01e8f0e47373192b954c60a47d19c))
+* add signed GitHub release updater ([6a9a4bf](https://github.com/NaiiJea/Loser-Launcher/commit/6a9a4bfb843c42501d7a5ee8d130704b7508041e))
+* add signed GitHub release updater ([b037e9e](https://github.com/NaiiJea/Loser-Launcher/commit/b037e9e97a98a0841244c2b13588184bad5b5dd4))
+* atmospheric UI polish, verified signature packs, 1.8.9 Java 17 … ([#8](https://github.com/NaiiJea/Loser-Launcher/issues/8)) ([0c5c650](https://github.com/NaiiJea/Loser-Launcher/commit/0c5c6509969f386b93299bc1b64135fe790edc6e))
+* complete launcher setup and UI polish ([04f2de3](https://github.com/NaiiJea/Loser-Launcher/commit/04f2de3a4ebcaa8ae1c6bd18858435433e2025e5))
+* release Loser Launcher v0.1.0 ([1f8ea9a](https://github.com/NaiiJea/Loser-Launcher/commit/1f8ea9a3674c7837d0af614dd1f46094467d286f))
+
+
+### Bug Fixes
+
+* audit and stabilize Tauri IPC, Rust backend, frontend lifecycle, and CI workflows ([e0cc7ba](https://github.com/NaiiJea/Loser-Launcher/commit/e0cc7babcfbc414ddaf50d4173486c9daa6e9db1))
+* prepare v0.2.1 release ([e10f9d8](https://github.com/NaiiJea/Loser-Launcher/commit/e10f9d863c7394cc1247dd46b3f998ffec391f55))
+* **release:** configure root package in release-please-config.json ([#26](https://github.com/NaiiJea/Loser-Launcher/issues/26)) ([ee67087](https://github.com/NaiiJea/Loser-Launcher/commit/ee670878e8039ab0e3f49c1e29d352f7869300fa))
+* resolve java runtime, clippy, and installer asset bugs; update README ([#19](https://github.com/NaiiJea/Loser-Launcher/issues/19)) ([ef33c1a](https://github.com/NaiiJea/Loser-Launcher/commit/ef33c1a734870b4a1fc1b6dd7475969eacdc75b0))
+* **security:** add strict CSP and replace raw OS command spawning ([#3](https://github.com/NaiiJea/Loser-Launcher/issues/3)) ([1b1b7bb](https://github.com/NaiiJea/Loser-Launcher/commit/1b1b7bb02ae4be64f08a6c3c24436306e078f4a8))
+* show current launcher version ([2407df5](https://github.com/NaiiJea/Loser-Launcher/commit/2407df5fea0b28d2d883875c3395d2e412460f1a))
+* support Ornithe 1.8.9 launch (natives, Java 17+, slf4j, log4j, fastutil, legacy-lwjgl3) ([40d2cfd](https://github.com/NaiiJea/Loser-Launcher/commit/40d2cfd30657a49bdd0e811ba8c217b5c49ef93d))
+* sync Discord RPC toggle state, UTF-8 export dialog, and CI Cargo.lock ([#24](https://github.com/NaiiJea/Loser-Launcher/issues/24)) ([2890da7](https://github.com/NaiiJea/Loser-Launcher/commit/2890da731047f95da1039c7a26c982eda2f23de5))
+* update zip usage for zip 9.10.0 API ([33b836a](https://github.com/NaiiJea/Loser-Launcher/commit/33b836a8f2a23fde24383f26f23698c318baf0df))
