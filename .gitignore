@@ -41,3 +41,4 @@ run/
 .vscode/*
 !.vscode/extensions.json
 .idea/
+.agent/
