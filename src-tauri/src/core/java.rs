@@ -49,7 +49,28 @@ pub fn inspect_java_binary(bin: &Path, is_managed: bool) -> Option<JavaInstallat
     if !bin.exists() || !bin.is_file() {
         return None;
     }
-    let mut cmd = Command::new(bin);
+    // On Windows, `javaw.exe` suppresses stdout/stderr so `-version` produces no output.
+    // Probe the sibling `java.exe` / `java` binary while keeping the selected path.
+    let probe_bin = match bin.file_name().and_then(|n| n.to_str()) {
+        Some(name) if name.eq_ignore_ascii_case("javaw.exe") => {
+            let sibling = bin.with_file_name("java.exe");
+            if sibling.is_file() {
+                sibling
+            } else {
+                bin.to_path_buf()
+            }
+        }
+        Some(name) if name.eq_ignore_ascii_case("javaw") => {
+            let sibling = bin.with_file_name("java");
+            if sibling.is_file() {
+                sibling
+            } else {
+                bin.to_path_buf()
+            }
+        }
+        _ => bin.to_path_buf(),
+    };
+    let mut cmd = Command::new(&probe_bin);
     cmd.arg("-version");
     #[cfg(target_os = "windows")]
     {
@@ -85,6 +106,30 @@ pub fn inspect_java_binary(bin: &Path, is_managed: bool) -> Option<JavaInstallat
         version_string,
         vendor: vendor.to_string(),
         is_managed,
+    })
+}
+
+/// Validate a manually selected `java` or `javaw` executable path and return its version info.
+pub fn validate_java_executable(raw_path: &str) -> LauncherResult<JavaInstallation> {
+    let trimmed = raw_path.trim();
+    if trimmed.is_empty() {
+        return Err(LauncherError::Java(
+            "Java executable path cannot be empty.".into(),
+        ));
+    }
+    let candidate = Path::new(trimmed);
+    let canonical = std::fs::canonicalize(candidate).map_err(|_| {
+        LauncherError::Java(format!("Java executable not found: {trimmed}"))
+    })?;
+    if !canonical.is_file() {
+        return Err(LauncherError::Java(format!(
+            "Selected path is not a file: {trimmed}"
+        )));
+    }
+    inspect_java_binary(&canonical, false).ok_or_else(|| {
+        LauncherError::Java(format!(
+            "Selected file is not a valid Java executable (failed `java -version`): {trimmed}"
+        ))
     })
 }
 
@@ -173,11 +218,16 @@ pub fn detect_java_installations(paths: &AppPaths) -> Vec<JavaInstallation> {
     }
 
     // 4. OS standard JVM folders
-    let standard_dirs: Vec<PathBuf> = if cfg!(target_os = "windows") {
+    let mut standard_dirs: Vec<PathBuf> = if cfg!(target_os = "windows") {
         vec![
             PathBuf::from(r"C:\Program Files\Eclipse Adoptium"),
             PathBuf::from(r"C:\Program Files\Java"),
             PathBuf::from(r"C:\Program Files\Zulu"),
+            PathBuf::from(r"C:\Program Files\Microsoft"),
+            PathBuf::from(r"C:\Program Files\BellSoft"),
+            PathBuf::from(r"C:\Program Files\Amazon Corretto"),
+            PathBuf::from(r"C:\Program Files\Semeru"),
+            PathBuf::from(r"C:\Program Files\GraalVM"),
         ]
     } else if cfg!(target_os = "macos") {
         vec![PathBuf::from("/Library/Java/JavaVirtualMachines")]
@@ -187,6 +237,15 @@ pub fn detect_java_installations(paths: &AppPaths) -> Vec<JavaInstallation> {
             PathBuf::from("/usr/local/lib/jvm"),
         ]
     };
+
+    if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
+        let home_path = PathBuf::from(home);
+        standard_dirs.push(home_path.join(".jdks"));
+        standard_dirs.push(home_path.join(".gradle").join("jdks"));
+        if !cfg!(target_os = "windows") {
+            standard_dirs.push(home_path.join(".sdkman").join("candidates").join("java"));
+        }
+    }
 
     for root in standard_dirs {
         if let Ok(entries) = std::fs::read_dir(root) {
@@ -511,5 +570,11 @@ OpenJDK Runtime Environment (Temurin)(build 1.8.0_432-b06)"#;
         assert_eq!(required_java_for_loader(21, ModLoaderKind::Ornithe), 21);
         assert_eq!(required_java_for_loader(8, ModLoaderKind::Fabric), 8);
         assert_eq!(required_java_for_loader(21, ModLoaderKind::Fabric), 21);
+    }
+
+    #[test]
+    fn validates_java_executable_rejects_empty_and_missing_paths() {
+        assert!(validate_java_executable("   ").is_err());
+        assert!(validate_java_executable("C:\\nonexistent\\path\\to\\java.exe").is_err());
     }
 }

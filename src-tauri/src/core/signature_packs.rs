@@ -508,6 +508,7 @@ pub async fn install_signature_pack(
                 height: Some(720),
                 signature_pack_id: Some(pack.id.clone()),
                 java_major_override: pack.java_major,
+                java_path_override: None,
             })?;
             (inst, true)
         }

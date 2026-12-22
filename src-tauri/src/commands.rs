@@ -19,7 +19,7 @@ use crate::core::instances::{
 };
 use crate::core::java::{
     detect_java_installations as detect_java_sys, download_adoptium_jre, ensure_java_for_version,
-    inspect_java_binary, JavaInstallation,
+    validate_java_executable as validate_java_exec, JavaInstallation,
 };
 use crate::core::launcher::{redact_secrets, ProcessManager};
 use crate::core::loaders::{get_loader, LoaderVersionInfo, ModLoaderKind};
@@ -262,20 +262,22 @@ pub async fn launch_instance(
         )
         .await?;
 
-        let java_path = match settings.java_path_override.as_deref() {
+        // Priority: per-instance Java path override -> global Java path override -> auto-matched version
+        let selected_override = inst
+            .java_path_override
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| {
+                settings
+                    .java_path_override
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+            });
+
+        let (java_path, java_info) = match selected_override {
             Some(custom_path) => {
-                let candidate = Path::new(custom_path);
-                let canonical = std::fs::canonicalize(candidate).map_err(|_| {
-                    LauncherError::Java(format!(
-                        "Configured Java executable not found: {custom_path}"
-                    ))
-                })?;
-                if !canonical.is_file() || inspect_java_binary(&canonical, false).is_none() {
-                    return Err(LauncherError::Java(format!(
-                        "Configured path is not a valid Java executable: {custom_path}"
-                    )));
-                }
-                canonical.to_string_lossy().to_string()
+                let info = validate_java_exec(custom_path)?;
+                (info.path.clone(), info)
             }
             None => {
                 let target_java_major = inst.java_major_override.unwrap_or(bundle.java_major_version);
@@ -286,9 +288,29 @@ pub async fn launch_instance(
                     &p_sink,
                 )
                 .await?;
-                java.path
+                (java.path.clone(), java)
             }
         };
+
+        state
+            .process
+            .push_log(
+                ConsoleLogEvent {
+                    instance_id: inst.id.clone(),
+                    stream: "launcher".into(),
+                    level: LogLevel::INFO,
+                    line: format!(
+                        "[Loser Launcher] Using Java {} ({} {}) at {}",
+                        java_info.major_version,
+                        java_info.vendor,
+                        java_info.version_string,
+                        java_path
+                    ),
+                    timestamp: Local::now().format("%H:%M:%S").to_string(),
+                },
+                &c_sink,
+            )
+            .await;
 
         state.instances.touch_last_played(&inst.id)?;
         state.playtime.start(&inst.id);
@@ -386,6 +408,87 @@ pub async fn detect_java_installations(
     tokio::task::spawn_blocking(move || detect_java_sys(&paths))
         .await
         .map_err(|e| LauncherError::Java(format!("Java detection task failed: {e}")))
+}
+
+#[tauri::command]
+pub async fn validate_java_executable(path: String) -> LauncherResult<JavaInstallation> {
+    tokio::task::spawn_blocking(move || validate_java_exec(&path))
+        .await
+        .map_err(|e| LauncherError::Java(format!("Java validation task failed: {e}")))?
+}
+
+#[tauri::command]
+pub async fn pick_java_executable() -> LauncherResult<Option<String>> {
+    tokio::task::spawn_blocking(|| {
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            let script = concat!(
+                "Add-Type -AssemblyName System.Windows.Forms; ",
+                "$d = New-Object System.Windows.Forms.OpenFileDialog; ",
+                "$d.Title = 'Select Java Executable'; ",
+                "$d.Filter = 'Java Executable (java.exe;javaw.exe)|java.exe;javaw.exe|All Files (*.*)|*.*'; ",
+                "if ($d.ShowDialog() -eq 'OK') { [Console]::Out.Write($d.FileName) }"
+            );
+            let output = std::process::Command::new("powershell")
+                .args(["-NoProfile", "-NonInteractive", "-STA", "-Command", script])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+                .map_err(|e| LauncherError::Java(format!("Failed to open file dialog: {e}")))?;
+            if !output.status.success() {
+                return Ok(None);
+            }
+            let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            return Ok(if path.is_empty() { None } else { Some(path) });
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let output = std::process::Command::new("osascript")
+                .args([
+                    "-e",
+                    "try",
+                    "-e",
+                    "POSIX path of (choose file with prompt \"Select Java Executable\")",
+                    "-e",
+                    "on error",
+                    "-e",
+                    "return \"\"",
+                    "-e",
+                    "end try",
+                ])
+                .output()
+                .map_err(|e| LauncherError::Java(format!("Failed to open file dialog: {e}")))?;
+            if !output.status.success() {
+                return Ok(None);
+            }
+            let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            return Ok(if path.is_empty() { None } else { Some(path) });
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            let output = std::process::Command::new("zenity")
+                .args(["--file-selection", "--title=Select Java Executable"])
+                .output()
+                .or_else(|_| {
+                    std::process::Command::new("kdialog")
+                        .args(["--getopenfilename", ".", "Java Executable (java javaw)|All Files (*)"])
+                        .output()
+                })
+                .map_err(|e| {
+                    LauncherError::Java(format!(
+                        "No system file dialog available (install zenity or kdialog, or paste the path manually): {e}"
+                    ))
+                })?;
+            if !output.status.success() {
+                return Ok(None);
+            }
+            let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            Ok(if path.is_empty() { None } else { Some(path) })
+        }
+    })
+    .await
+    .map_err(|e| LauncherError::Java(format!("File picker task failed: {e}")))?
 }
 
 #[tauri::command]

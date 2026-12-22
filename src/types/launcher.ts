@@ -18,6 +18,7 @@ export interface Instance {
   signaturePackId?: string | null;
   totalPlaytimeSecs?: number;
   javaMajorOverride?: number | null;
+  javaPathOverride?: string | null;
 }
 
 export interface CreateInstanceRequest {
@@ -32,6 +33,7 @@ export interface CreateInstanceRequest {
   height: number | null;
   signaturePackId?: string | null;
   javaMajorOverride?: number | null;
+  javaPathOverride?: string | null;
 }
 
 export interface UpdateInstanceRequest {
@@ -45,6 +47,7 @@ export interface UpdateInstanceRequest {
   jvmArgs: string;
   width: number | null;
   height: number | null;
+  javaPathOverride?: string | null;
 }
 
 export interface MinecraftVersionInfo {

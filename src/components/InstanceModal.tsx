@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import { X, Search, Loader2 } from 'lucide-react';
 import { api } from '../lib/tauri';
+import { JavaRuntimeSelector } from './JavaRuntimeSelector';
 import type {
   CreateInstanceRequest,
   Instance,
+  JavaInstallation,
   LauncherSettings,
   LoaderVersionInfo,
   MinecraftVersionInfo,
@@ -53,6 +55,21 @@ function parsePositiveInt(value: string): number | null {
   return parsed;
 }
 
+function expectedJavaForInstance(
+  mcVersion: string,
+  loader: ModLoaderKind,
+  javaMajorOverride?: number | null
+): number {
+  if (javaMajorOverride) return javaMajorOverride;
+  const parts = mcVersion.split('.').map((n) => Number.parseInt(n, 10));
+  let base = 21;
+  if (parts[0] >= 26) base = 25;
+  else if (parts[0] === 1 && (parts[1] ?? 0) <= 16) base = 8;
+  else if (parts[0] === 1 && (parts[1] ?? 0) <= 20 && (parts[2] ?? 0) < 5) base = 17;
+  if (loader === 'Ornithe') return Math.max(base, 17);
+  return base;
+}
+
 export function InstanceModal({
   open,
   editing,
@@ -69,6 +86,8 @@ export function InstanceModal({
   const [jvmArgs, setJvmArgs] = useState('');
   const [width, setWidth] = useState('');
   const [height, setHeight] = useState('');
+  const [javaPathOverride, setJavaPathOverride] = useState<string | null>(null);
+  const [javaList, setJavaList] = useState<JavaInstallation[]>([]);
 
   const [versions, setVersions] = useState<MinecraftVersionInfo[]>([]);
   const [loadingVersions, setLoadingVersions] = useState(false);
@@ -93,6 +112,7 @@ export function InstanceModal({
       setJvmArgs(editing.jvmArgs);
       setWidth(editing.width ? String(editing.width) : '');
       setHeight(editing.height ? String(editing.height) : '');
+      setJavaPathOverride(editing.javaPathOverride ?? null);
     } else {
       setName('');
       setMcVersion('1.21.4');
@@ -103,10 +123,19 @@ export function InstanceModal({
       setJvmArgs(defaults.defaultJvmArgs);
       setWidth('1280');
       setHeight('720');
+      setJavaPathOverride(null);
     }
     setVersionQuery('');
     setLoadingVersions(true);
     let cancelled = false;
+    api
+      .detectJavaInstallations()
+      .then((list) => {
+        if (!cancelled) setJavaList(list);
+      })
+      .catch(() => {
+        if (!cancelled) setJavaList([]);
+      });
     api
       .getMinecraftVersions()
       .then((list) => {
@@ -213,6 +242,7 @@ export function InstanceModal({
         jvmArgs: jvmArgs.trim(),
         width: parsedW,
         height: parsedH,
+        javaPathOverride: javaPathOverride?.trim() || null,
       };
       if (editing) await onSave({ id: editing.id, ...common }, true);
       else await onSave(common, false);
@@ -449,6 +479,30 @@ export function InstanceModal({
               onChange={(e) => setHeight(e.target.value)}
               placeholder="HEIGHT"
               className="bento-input h-8 px-3 font-mono-code text-[11px]"
+            />
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between mb-1.5">
+              <span className="font-mono-code text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-400">
+                JAVA RUNTIME
+              </span>
+              <span className="font-mono-code text-[9.5px] text-zinc-500 tabular-nums">
+                Recommended: Java{' '}
+                {expectedJavaForInstance(mcVersion, loader, editing?.javaMajorOverride)}
+              </span>
+            </div>
+            <JavaRuntimeSelector
+              value={javaPathOverride}
+              onChange={setJavaPathOverride}
+              runtimes={javaList}
+              autoLabel={
+                defaults.javaPathOverride
+                  ? 'Auto (use global override)'
+                  : `Auto (Java ${expectedJavaForInstance(mcVersion, loader, editing?.javaMajorOverride)})`
+              }
+              expectedMajor={expectedJavaForInstance(mcVersion, loader, editing?.javaMajorOverride)}
+              compact
             />
           </div>
 
