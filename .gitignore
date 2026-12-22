@@ -8,6 +8,7 @@ dist/
 dist-ssr/
 src-tauri/target/
 src-tauri/gen/schemas/
+installer/src-tauri/gen/schemas/
 target/
 *.AppImage
 *.msi
@@ -42,3 +43,12 @@ run/
 !.vscode/extensions.json
 .idea/
 .agent/
+
+# Local caches & temp files
+*.tsbuildinfo
+.vite/
+coverage/
+*.tmp
+*.bak
+*.swp
+*~

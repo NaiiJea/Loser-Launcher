@@ -3,6 +3,7 @@ name = "loser-launcher-setup"
 version = "1.0.0"
 description = "Lightweight online bootstrapper/installer for Loser Launcher"
 authors = ["NaiiJea"]
+license = "GPL-3.0-only"
 edition = "2021"
 default-run = "LoserLauncherSetup"
 
@@ -20,7 +21,6 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
 tokio = { version = "1", features = ["fs", "io-util", "process", "rt-multi-thread", "macros", "time"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
 futures = "0.3"

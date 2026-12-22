@@ -369,7 +369,6 @@ impl DiscordRpcManager {
                         *last_attempt = Some(Instant::now());
                         match connector() {
                             Ok(c) => {
-                                eprintln!("[Discord RPC] Connected to Discord IPC.");
                                 *conn = Some(c);
                             }
                             Err(err) => {
@@ -385,7 +384,6 @@ impl DiscordRpcManager {
                                 sync_status(true, true, presence, None);
                             }
                             Err(err) => {
-                                eprintln!("[Discord RPC] Activity update failed: {err}");
                                 *conn = None;
                                 sync_status(true, false, presence, Some(err));
                             }
