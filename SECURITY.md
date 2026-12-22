@@ -6,7 +6,7 @@ Only the latest release on the current beta line receives security fixes and upd
 
 | Version | Supported |
 | :--- | :--- |
-| `1.0.0-beta.x` (latest: `1.0.0-beta.4`) | Yes |
+| `1.0.0-beta.x` (latest: `1.0.0-beta.6`) | Yes |
 | `< 1.0.0-beta.1` | No |
 
 ## Reporting a Vulnerability

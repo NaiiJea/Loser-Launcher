@@ -254,7 +254,6 @@ export function App() {
         );
       } catch (err) {
         const message = formatError(err, 'INSTALL FAILED');
-        console.error(`[Packs] Failed to install ${pack.id}:`, err);
         setPackErrors((prev) => ({ ...prev, [pack.id]: message }));
         notify(message, 'error');
       } finally {

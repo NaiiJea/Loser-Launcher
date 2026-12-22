@@ -94,4 +94,4 @@ If your changes touch the bootstrapper under `installer/`, also verify its front
 
 ## License
 
-By contributing to Loser Launcher, you agree that your contributions will be licensed under the **Mozilla Public License Version 2.0 (MPL-2.0)**. See [LICENSE](LICENSE) for full terms.
+By contributing to Loser Launcher, you agree that your contributions will be licensed under the **GNU General Public License v3.0 (GPL-3.0-only)**. See [LICENSE](LICENSE) for full terms.

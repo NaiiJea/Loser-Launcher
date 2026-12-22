@@ -14,8 +14,6 @@ struct GitHubRelease {
     tag_name: String,
     name: Option<String>,
     draft: bool,
-    #[allow(dead_code)]
-    prerelease: bool,
     assets: Vec<GitHubAsset>,
 }
 
