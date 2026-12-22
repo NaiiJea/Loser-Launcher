@@ -138,8 +138,10 @@ fn pick_windows_asset(assets: &[GitHubAsset]) -> Option<&GitHubAsset> {
     for asset in assets {
         let lower = asset.name.to_ascii_lowercase();
 
-        // Skip checksums, signatures, and non-Windows packages.
-        if lower.ends_with(".sha256")
+        // Skip bootstrapper, checksums, signatures, and non-Windows packages.
+        if lower == "loserlaunchersetup.exe"
+            || lower.contains("bootstrapper")
+            || lower.ends_with(".sha256")
             || lower.ends_with(".sha256sum")
             || lower.ends_with(".sig")
             || lower.ends_with(".asc")

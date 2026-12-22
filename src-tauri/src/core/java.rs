@@ -111,7 +111,7 @@ pub fn inspect_java_binary(bin: &Path, is_managed: bool) -> Option<JavaInstallat
 
 /// Validate a manually selected `java` or `javaw` executable path and return its version info.
 pub fn validate_java_executable(raw_path: &str) -> LauncherResult<JavaInstallation> {
-    let trimmed = raw_path.trim();
+    let trimmed = raw_path.trim().trim_matches('"').trim();
     if trimmed.is_empty() {
         return Err(LauncherError::Java(
             "Java executable path cannot be empty.".into(),
@@ -525,7 +525,7 @@ pub async fn ensure_java_for_version(
         .await
         .map_err(|e| LauncherError::Java(format!("Java detection task failed: {e}")))?;
 
-    // Exact match preferred (especially for legacy Java 8), otherwise newest compatible >= 17 for modern
+    // Exact match preferred (especially for legacy Java 8), otherwise lowest compatible >= required_major for modern
     if let Some(exact) = installed
         .iter()
         .find(|j| j.major_version == required_major)
@@ -535,7 +535,8 @@ pub async fn ensure_java_for_version(
     if required_major >= 17 {
         if let Some(newer) = installed
             .iter()
-            .find(|j| j.major_version >= required_major)
+            .filter(|j| j.major_version >= required_major)
+            .min_by_key(|j| j.major_version)
         {
             return Ok(newer.clone());
         }
@@ -575,6 +576,12 @@ OpenJDK Runtime Environment (Temurin)(build 1.8.0_432-b06)"#;
     #[test]
     fn validates_java_executable_rejects_empty_and_missing_paths() {
         assert!(validate_java_executable("   ").is_err());
+        assert!(validate_java_executable(" \"  \" ").is_err());
+        let err = validate_java_executable(r#"  "C:\nonexistent\path\to\java.exe"  "#).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains(r"Java executable not found: C:\nonexistent\path\to\java.exe")
+        );
         assert!(validate_java_executable("C:\\nonexistent\\path\\to\\java.exe").is_err());
     }
 }
