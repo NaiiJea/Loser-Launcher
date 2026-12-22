@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.0.0-beta.7](https://github.com/NaiiJea/Loser-Launcher/compare/v1.0.0-beta.6...v1.0.0-beta.7) (2026-12-22)
+
+
+### Features
+
+* **console-instances:** add crash hints and disk/cache cleanup ([#41](https://github.com/NaiiJea/Loser-Launcher/issues/41)) ([332d53e](https://github.com/NaiiJea/Loser-Launcher/commit/332d53e438a72248e92363d2a04bbeb4b337b6bb))
+* **ui:** add command palette quick actions and instance sorting ([#40](https://github.com/NaiiJea/Loser-Launcher/issues/40)) ([a12a9dd](https://github.com/NaiiJea/Loser-Launcher/commit/a12a9dd7c30c03903127d271f4b714399a7674f5))
+* **ui:** hide signature packs from primary navigation ([#37](https://github.com/NaiiJea/Loser-Launcher/issues/37)) ([0eb31f6](https://github.com/NaiiJea/Loser-Launcher/commit/0eb31f65c5884b0136b71fa78bf9b851afd28467))
+
 ## [1.0.0-beta.6](https://github.com/NaiiJea/Loser-Launcher/compare/v1.0.0-beta.5...v1.0.0-beta.6) (2026-12-22)
 
 
