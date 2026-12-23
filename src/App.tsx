@@ -32,6 +32,104 @@ interface ToastItem {
   type: 'info' | 'error';
 }
 
+export type TqqAccentId = 'ichika' | 'nino' | 'miku' | 'yotsuba' | 'itsuki';
+
+export interface TqqAccentOption {
+  id: TqqAccentId;
+  name: string;
+  hex: string;
+  rgb: string;
+  hover: string;
+  active: string;
+  fg: string;
+}
+
+export const TQQ_ACCENTS: TqqAccentOption[] = [
+  {
+    id: 'ichika',
+    name: 'Ichika',
+    hex: '#E8A89A',
+    rgb: '232, 168, 154',
+    hover: '#F0B9AD',
+    active: '#D99384',
+    fg: '#09090b',
+  },
+  {
+    id: 'nino',
+    name: 'Nino',
+    hex: '#D94B8C',
+    rgb: '217, 75, 140',
+    hover: '#E3609B',
+    active: '#C13B78',
+    fg: '#ffffff',
+  },
+  {
+    id: 'miku',
+    name: 'Miku',
+    hex: '#2C6B9E',
+    rgb: '44, 107, 158',
+    hover: '#387EB5',
+    active: '#225884',
+    fg: '#ffffff',
+  },
+  {
+    id: 'yotsuba',
+    name: 'Yotsuba',
+    hex: '#3FA34D',
+    rgb: '63, 163, 77',
+    hover: '#4EB55C',
+    active: '#338A3F',
+    fg: '#070709',
+  },
+  {
+    id: 'itsuki',
+    name: 'Itsuki',
+    hex: '#D9383A',
+    rgb: '217, 56, 58',
+    hover: '#E54E50',
+    active: '#C02B2D',
+    fg: '#ffffff',
+  },
+];
+
+const TQQ_ENABLED_KEY = 'loser.tqq.enabled';
+const TQQ_ACCENT_KEY = 'loser.tqq.accent';
+
+function readStoredTqqEnabled(): boolean {
+  try {
+    return window.localStorage.getItem(TQQ_ENABLED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function readStoredTqqAccent(): TqqAccentId {
+  try {
+    const raw = window.localStorage.getItem(TQQ_ACCENT_KEY);
+    if (TQQ_ACCENTS.some((a) => a.id === raw)) {
+      return raw as TqqAccentId;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return 'ichika';
+}
+
+function pickMostRecentlyPlayed(list: Instance[]): Instance | null {
+  if (list.length === 0) return null;
+  let latest: Instance | null = null;
+  let latestTs = -Infinity;
+  for (const inst of list) {
+    if (!inst.lastPlayed) continue;
+    const ts = Date.parse(inst.lastPlayed);
+    if (!Number.isNaN(ts) && ts > latestTs) {
+      latestTs = ts;
+      latest = inst;
+    }
+  }
+  return latest ?? list[0] ?? null;
+}
+
 export function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('home');
   const [instances, setInstances] = useState<Instance[]>([]);
@@ -57,6 +155,8 @@ export function App() {
   const [msModalOpen, setMsModalOpen] = useState(false);
   const [msError, setMsError] = useState<string | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [tqqEnabled, setTqqEnabled] = useState<boolean>(readStoredTqqEnabled);
+  const [tqqAccent, setTqqAccent] = useState<TqqAccentId>(readStoredTqqAccent);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const toastTimersRef = useRef<number[]>([]);
 
@@ -88,12 +188,54 @@ export function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
+  useEffect(() => {
+    const root = document.documentElement;
+    if (tqqEnabled) {
+      const accent = TQQ_ACCENTS.find((a) => a.id === tqqAccent) ?? TQQ_ACCENTS[0];
+      root.dataset.tqq = 'on';
+      root.style.setProperty('--accent', accent.hex);
+      root.style.setProperty('--accent-rgb', accent.rgb);
+      root.style.setProperty('--accent-hover', accent.hover);
+      root.style.setProperty('--accent-active', accent.active);
+      root.style.setProperty('--accent-fg', accent.fg);
+    } else {
+      delete root.dataset.tqq;
+      root.style.removeProperty('--accent');
+      root.style.removeProperty('--accent-rgb');
+      root.style.removeProperty('--accent-hover');
+      root.style.removeProperty('--accent-active');
+      root.style.removeProperty('--accent-fg');
+    }
+  }, [tqqEnabled, tqqAccent]);
+
+  const toggleTqqMode = useCallback(() => {
+    setTqqEnabled((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(TQQ_ENABLED_KEY, next ? '1' : '0');
+      } catch {
+        // ignore storage errors
+      }
+      notify(next ? 'Quintuplets Mode enabled' : 'Quintuplets Mode disabled');
+      return next;
+    });
+  }, [notify]);
+
+  const handleSelectTqqAccent = useCallback((id: TqqAccentId) => {
+    setTqqAccent(id);
+    try {
+      window.localStorage.setItem(TQQ_ACCENT_KEY, id);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
   const refreshInstances = useCallback(async () => {
     const list = await api.listInstances();
     setInstances(list);
     setSelectedId((prev) => {
       if (prev && list.some((i) => i.id === prev)) return prev;
-      return list[0]?.id ?? null;
+      return pickMostRecentlyPlayed(list)?.id ?? null;
     });
   }, []);
 
@@ -396,6 +538,7 @@ export function App() {
             launchState={launchState}
             downloadProgress={downloadProgress}
             onNavigate={setActiveTab}
+            tqqEnabled={tqqEnabled}
           />
         )}
 
@@ -475,6 +618,10 @@ export function App() {
               }}
               onRefreshDiscordRpcStatus={refreshDiscordRpcStatus}
               onNotify={notify}
+              tqqEnabled={tqqEnabled}
+              tqqAccent={tqqAccent}
+              onToggleTqqMode={toggleTqqMode}
+              onSelectTqqAccent={handleSelectTqqAccent}
             />
           )}
       </main>
@@ -519,6 +666,8 @@ export function App() {
           setMsModalOpen(true);
         }}
         onInstallPack={(pack) => handleInstallPack(pack, true)}
+        tqqEnabled={tqqEnabled}
+        onToggleTqqMode={toggleTqqMode}
       />
 
       {/* Minimal Monochrome Toast Stack */}

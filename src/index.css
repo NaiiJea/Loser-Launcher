@@ -239,3 +239,29 @@ input[type="range"].bento-slider::-moz-range-thumb {
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(255, 255, 255, 0.28);
 }
+
+/* ---------------------------------------------------------------------------
+ * Hidden Quintuplets Mode accent overrides (inactive by default)
+ * --------------------------------------------------------------------------- */
+[data-tqq="on"] .bento-btn-accent:hover:not(:disabled) {
+  box-shadow: 0 0 24px rgba(var(--accent-rgb), 0.35);
+}
+
+[data-tqq="on"] .bento-pill-accent {
+  background: rgba(var(--accent-rgb), 0.16);
+  border-color: rgba(var(--accent-rgb), 0.45);
+  color: #ffffff;
+}
+
+[data-tqq="on"] .bento-progress-fill {
+  background: rgba(var(--accent-rgb), 0.22);
+  border-right-color: rgba(var(--accent-rgb), 0.85);
+}
+
+[data-tqq="on"] input[type="range"].bento-slider::-webkit-slider-thumb {
+  background: var(--accent);
+}
+
+[data-tqq="on"] input[type="range"].bento-slider::-moz-range-thumb {
+  background: var(--accent);
+}

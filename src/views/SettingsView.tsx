@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Check,
   Download,
@@ -13,6 +13,7 @@ import { BentoCard } from '../components/BentoCard';
 import { JavaRuntimeSelector } from '../components/JavaRuntimeSelector';
 import { AccountBadge, PlayerAvatar } from '../components/Sidebar';
 import { MicrosoftMark } from '../components/MicrosoftLoginModal';
+import { TQQ_ACCENTS, type TqqAccentId } from '../App';
 import type {
   Account,
   DiscordRpcStatus,
@@ -30,6 +31,10 @@ interface SettingsViewProps {
   onDiscordRpcStatusChange: (status: DiscordRpcStatus) => void;
   onRefreshDiscordRpcStatus: () => void;
   onNotify: (msg: string, type?: 'info' | 'error') => void;
+  tqqEnabled: boolean;
+  tqqAccent: TqqAccentId;
+  onToggleTqqMode: () => void;
+  onSelectTqqAccent: (id: TqqAccentId) => void;
 }
 
 const TEMURIN_MAJORS = [8, 17, 21, 25];
@@ -59,10 +64,15 @@ export function SettingsView({
   onDiscordRpcStatusChange,
   onRefreshDiscordRpcStatus,
   onNotify,
+  tqqEnabled,
+  tqqAccent,
+  onToggleTqqMode,
+  onSelectTqqAccent,
 }: SettingsViewProps) {
   const [draft, setDraft] = useState<LauncherSettings>(settings);
   const [saving, setSaving] = useState(false);
   const [appVersion, setAppVersion] = useState<string | null>(null);
+  const versionClicksRef = useRef<number[]>([]);
 
   const [javaList, setJavaList] = useState<JavaInstallation[]>([]);
   const [javaScanning, setJavaScanning] = useState(false);
@@ -606,8 +616,62 @@ export function SettingsView({
               </button>
             </div>
 
+            {tqqEnabled && (
+              <div className="border-t border-white/[0.06] pt-3.5 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[12px] font-medium text-zinc-200">
+                    Quintuplets Mode
+                  </span>
+                  <button
+                    type="button"
+                    onClick={onToggleTqqMode}
+                    className="rounded-[7px] bg-white/[0.05] px-2 py-0.5 text-[10.5px] font-medium text-zinc-400 hover:bg-white/[0.1] hover:text-white transition-colors cursor-pointer"
+                  >
+                    Disable
+                  </button>
+                </div>
+                <div className="grid grid-cols-5 gap-1.5">
+                  {TQQ_ACCENTS.map((accent) => {
+                    const active = tqqAccent === accent.id;
+                    return (
+                      <button
+                        key={accent.id}
+                        type="button"
+                        onClick={() => onSelectTqqAccent(accent.id)}
+                        className={`flex items-center justify-center gap-1.5 rounded-[9px] border px-1.5 py-1.5 text-[10.5px] font-semibold transition-colors cursor-pointer ${
+                          active
+                            ? 'border-white/35 bg-white/[0.1] text-white'
+                            : 'border-white/[0.07] bg-white/[0.03] text-zinc-300 hover:border-white/20 hover:bg-white/[0.06]'
+                        }`}
+                        title={`${accent.name} (${accent.hex})`}
+                      >
+                        <span
+                          className="h-2.5 w-2.5 shrink-0 rounded-full"
+                          style={{ backgroundColor: accent.hex }}
+                        />
+                        <span className="truncate">{accent.name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             <div className="grid grid-cols-2 gap-2.5 border-t border-white/[0.06] pt-3.5 tabular-nums">
-              <div className="rounded-[12px] bg-white/[0.035] px-3.5 py-2.5">
+              <div
+                onClick={() => {
+                  const now = Date.now();
+                  const recent = versionClicksRef.current.filter((t) => now - t < 2000);
+                  recent.push(now);
+                  if (recent.length >= 5) {
+                    versionClicksRef.current = [];
+                    onToggleTqqMode();
+                  } else {
+                    versionClicksRef.current = recent;
+                  }
+                }}
+                className="rounded-[12px] bg-white/[0.035] px-3.5 py-2.5 select-none"
+              >
                 <div className="text-[10.5px] font-medium text-zinc-500">Version</div>
                 <div className="mt-0.5 text-[12.5px] font-semibold text-white">
                   {appVersion ? `v${appVersion}` : '—'}
