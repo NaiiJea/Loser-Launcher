@@ -13,6 +13,7 @@ import {
   Download,
   CornerDownLeft,
   FolderOpen,
+  Sparkles,
 } from 'lucide-react';
 import type { Instance, LaunchState, NavTab, SignaturePack } from '../types/launcher';
 
@@ -32,6 +33,8 @@ interface CommandPaletteProps {
   onNewInstance: () => void;
   onOpenMsLogin: () => void;
   onInstallPack: (pack: SignaturePack) => void;
+  tqqEnabled: boolean;
+  onToggleTqqMode: () => void;
 }
 
 interface PaletteItem {
@@ -69,6 +72,8 @@ export function CommandPalette({
   onNewInstance,
   onOpenMsLogin,
   onInstallPack,
+  tqqEnabled,
+  onToggleTqqMode,
 }: CommandPaletteProps) {
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
@@ -250,6 +255,34 @@ export function CommandPalette({
     }
 
     const q = query.trim().toLowerCase();
+    const isTqqTrigger =
+      q === 'qq' ||
+      q.includes('quintuplet') ||
+      q.includes('nakano') ||
+      (q.length >= 4 && ('quintuplets'.startsWith(q) || 'nakano'.startsWith(q)));
+
+    if (isTqqTrigger) {
+      return [
+        {
+          id: 'action-tqq-mode',
+          group: 'ACTIONS',
+          label: 'QUINTUPLETS MODE',
+          meta: tqqEnabled ? 'ACTIVE · OFF' : 'HIDDEN · ON',
+          icon: Sparkles,
+          run: () => {
+            onToggleTqqMode();
+            onClose();
+          },
+        },
+        ...list.filter(
+          (item) =>
+            item.label.toLowerCase().includes(q) ||
+            item.meta.toLowerCase().includes(q) ||
+            item.group.toLowerCase().includes(q)
+        ),
+      ];
+    }
+
     if (!q) return list;
     return list.filter(
       (item) =>
@@ -270,9 +303,11 @@ export function CommandPalette({
     onOpenMsLogin,
     onSelectInstance,
     onSelectTab,
+    onToggleTqqMode,
     packs,
     query,
     selectedInstanceId,
+    tqqEnabled,
   ]);
 
   useEffect(() => {

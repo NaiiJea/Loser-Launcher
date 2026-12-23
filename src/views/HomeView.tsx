@@ -8,7 +8,9 @@ import {
   Server,
   SlidersHorizontal,
   Square,
+  Terminal,
 } from 'lucide-react';
+import tqqBg from '../assets/tqq-bg.jpg';
 import { getVersionBanner } from '../lib/versionBanners';
 import { VersionBanner } from '../components/VersionBanner';
 import type {
@@ -30,9 +32,23 @@ interface HomeViewProps {
   launchState: LaunchState;
   downloadProgress: DownloadProgressEvent | null;
   onNavigate: (tab: NavTab) => void;
+  tqqEnabled?: boolean;
 }
 
-const MAX_CAROUSEL_CARDS = 4;
+function formatLastPlayed(iso: string | null): string | null {
+  if (!iso) return null;
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) return null;
+  const diffMs = Date.now() - ts;
+  if (diffMs < 60_000) return 'Played just now';
+  const diffMin = Math.floor(diffMs / 60_000);
+  if (diffMin < 60) return `Played ${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `Played ${diffHr}h ago`;
+  const diffDay = Math.floor(diffHr / 24);
+  if (diffDay < 30) return `Played ${diffDay}d ago`;
+  return `Played ${new Date(ts).toLocaleDateString()}`;
+}
 
 export function HomeView({
   instances,
@@ -46,6 +62,7 @@ export function HomeView({
   launchState,
   downloadProgress,
   onNavigate,
+  tqqEnabled = false,
 }: HomeViewProps) {
   const isDownloading =
     launchState.state === 'Downloading' &&
@@ -74,27 +91,41 @@ export function HomeView({
     ? getVersionBanner(selectedInstance.mcVersion)
     : null;
 
-  const carouselInstances = useMemo(() => {
-    if (instances.length <= MAX_CAROUSEL_CARDS) return instances;
-    const selectedIdx = selectedInstance
-      ? instances.findIndex((i) => i.id === selectedInstance.id)
-      : 0;
-    if (selectedIdx < MAX_CAROUSEL_CARDS) {
-      return instances.slice(0, MAX_CAROUSEL_CARDS);
-    }
-    const start = Math.min(
-      Math.max(0, selectedIdx - (MAX_CAROUSEL_CARDS - 1)),
-      instances.length - MAX_CAROUSEL_CARDS
-    );
-    return instances.slice(start, start + MAX_CAROUSEL_CARDS);
-  }, [instances, selectedInstance]);
+  const otherInstances = useMemo(() => {
+    return instances
+      .filter((inst) => inst.id !== selectedInstance?.id)
+      .sort((a, b) => {
+        const tsA = a.lastPlayed ? Date.parse(a.lastPlayed) : 0;
+        const tsB = b.lastPlayed ? Date.parse(b.lastPlayed) : 0;
+        const safeA = Number.isNaN(tsA) ? 0 : tsA;
+        const safeB = Number.isNaN(tsB) ? 0 : tsB;
+        return safeB - safeA;
+      });
+  }, [instances, selectedInstance?.id]);
 
   const watermarkText = selectedInstance ? selectedInstance.mcVersion : '00';
+  const lastPlayedLabel = selectedInstance
+    ? formatLastPlayed(selectedInstance.lastPlayed)
+    : null;
 
   return (
     <section className="relative flex h-full w-full flex-col justify-between overflow-hidden select-none bg-[#050505]">
-      {/* Full-bleed atmospheric banner bleeding behind the floating top nav */}
-      {heroBanner ? (
+      {/* Full-bleed atmospheric background (or subtle TQQ backdrop when easter egg is active) */}
+      {tqqEnabled ? (
+        <>
+          <img
+            src={tqqBg}
+            alt=""
+            aria-hidden="true"
+            draggable={false}
+            className="pointer-events-none absolute inset-0 h-full w-full object-cover blur-[3px] scale-[1.03] opacity-55 transition-opacity duration-500"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 bg-[#050505]/60"
+          />
+        </>
+      ) : heroBanner ? (
         <VersionBanner
           src={heroBanner.src}
           fallbackSrc={heroBanner.fallbackSrc}
@@ -111,13 +142,13 @@ export function HomeView({
         </span>
       )}
 
-      {/* Smooth dark gradient scrims for nav, hero, and bottom carousel legibility */}
+      {/* Smooth dark gradient scrims for nav, hero, and bottom list legibility */}
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0"
         style={{
           background:
-            'linear-gradient(180deg, rgba(5,5,5,0.72) 0%, rgba(5,5,5,0.28) 20%, rgba(5,5,5,0.06) 40%, rgba(5,5,5,0.08) 58%, rgba(5,5,5,0.72) 82%, rgba(5,5,5,0.96) 100%)',
+            'linear-gradient(180deg, rgba(5,5,5,0.74) 0%, rgba(5,5,5,0.28) 22%, rgba(5,5,5,0.12) 45%, rgba(5,5,5,0.22) 64%, rgba(5,5,5,0.78) 84%, rgba(5,5,5,0.96) 100%)',
         }}
       />
       <div
@@ -125,51 +156,65 @@ export function HomeView({
         className="pointer-events-none absolute inset-0"
         style={{
           background:
-            'linear-gradient(90deg, rgba(5,5,5,0.88) 0%, rgba(5,5,5,0.6) 34%, rgba(5,5,5,0.2) 64%, rgba(5,5,5,0.05) 100%)',
+            'linear-gradient(90deg, rgba(5,5,5,0.86) 0%, rgba(5,5,5,0.56) 38%, rgba(5,5,5,0.18) 68%, rgba(5,5,5,0.06) 100%)',
         }}
       />
 
-      {/* Left-middle Hero */}
-      <div className="relative z-10 flex flex-1 flex-col justify-center px-10 md:px-14 pt-16 pb-4">
-        <div className="max-w-xl">
+      {/* Centered Main-Menu Hero */}
+      <div className="relative z-10 flex flex-1 flex-col justify-center px-10 md:px-14 pt-16 pb-6">
+        <div className="max-w-2xl">
           {selectedInstance ? (
             <>
-              {(isCrashed || isRunning || isDownloading) && (
-                <div className="mb-4">
-                  {isCrashed ? (
-                    <button
-                      type="button"
-                      onClick={() => onNavigate('console')}
-                      className="inline-flex h-7 items-center gap-2 rounded-full border border-red-500/45 bg-black/60 backdrop-blur-md px-3 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-red-300 hover:bg-red-500/20 transition-colors cursor-pointer"
-                    >
-                      <AlertTriangle className="h-3 w-3 text-[#f87171]" />
-                      Crashed · View Console
-                    </button>
-                  ) : isRunning ? (
-                    <div className="inline-flex h-7 items-center gap-2 rounded-full border border-white/[0.16] bg-black/55 backdrop-blur-md px-3 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-zinc-100">
-                      <span className="h-1.5 w-1.5 rounded-full bg-[#34d399] animate-pulse" />
-                      Running
-                    </div>
-                  ) : (
-                    <div className="inline-flex h-7 items-center gap-2 rounded-full border border-white/[0.16] bg-black/55 backdrop-blur-md px-3 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-zinc-100 tabular-nums">
-                      <span className="h-1.5 w-1.5 rounded-full bg-[#fbbf24] animate-pulse" />
-                      {stageLabel}
-                    </div>
-                  )}
-                </div>
-              )}
+              <div className="mb-4 flex flex-wrap items-center gap-2">
+                {isCrashed ? (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('console')}
+                    className="inline-flex h-7 items-center gap-2 rounded-full border border-red-500/45 bg-black/60 backdrop-blur-md px-3 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-red-300 hover:bg-red-500/20 transition-colors cursor-pointer"
+                  >
+                    <AlertTriangle className="h-3 w-3 text-[#f87171]" />
+                    Crashed · View Console
+                  </button>
+                ) : isRunning ? (
+                  <div className="inline-flex h-7 items-center gap-2 rounded-full border border-white/[0.16] bg-black/55 backdrop-blur-md px-3 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-zinc-100">
+                    <span className="h-1.5 w-1.5 rounded-full bg-[#34d399] animate-pulse" />
+                    Running
+                  </div>
+                ) : isDownloading ? (
+                  <div className="inline-flex h-7 items-center gap-2 rounded-full border border-white/[0.16] bg-black/55 backdrop-blur-md px-3 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-zinc-100 tabular-nums">
+                    <span className="h-1.5 w-1.5 rounded-full bg-[#fbbf24] animate-pulse" />
+                    {stageLabel}
+                  </div>
+                ) : (
+                  <span className="inline-flex h-7 items-center rounded-full border border-white/[0.14] bg-black/45 backdrop-blur-md px-3 text-[11px] font-semibold tracking-[0.04em] text-zinc-100 tabular-nums">
+                    {selectedInstance.mcVersion} · {selectedInstance.loader}
+                  </span>
+                )}
+
+                {selectedInstance.quickConnectServer && (
+                  <span
+                    className="inline-flex h-7 max-w-[260px] items-center gap-1.5 rounded-full border border-white/[0.14] bg-black/45 backdrop-blur-md px-3 text-[11px] font-medium text-zinc-200"
+                    title={`Quick-connect to ${selectedInstance.quickConnectServer}`}
+                  >
+                    <Server className="h-3 w-3 shrink-0 text-zinc-300" />
+                    <span className="truncate">{selectedInstance.quickConnectServer}</span>
+                  </span>
+                )}
+              </div>
 
               <h1 className="text-5xl md:text-6xl font-extrabold tracking-tight text-white leading-[1.03] drop-shadow-[0_4px_24px_rgba(0,0,0,0.65)]">
                 {selectedInstance.name}
               </h1>
 
-              <p className="mt-3 text-[14px] font-medium tracking-[0.02em] text-zinc-300/90 tabular-nums drop-shadow-[0_2px_10px_rgba(0,0,0,0.7)]">
-                {selectedInstance.mcVersion} · {selectedInstance.loader} · {selectedInstance.ramMaxMb} MB
+              <p className="mt-3 text-[13.5px] font-medium tracking-[0.02em] text-zinc-300/85 tabular-nums drop-shadow-[0_2px_10px_rgba(0,0,0,0.7)]">
+                {selectedInstance.ramMaxMb} MB
+                {lastPlayedLabel ? ` · ${lastPlayedLabel}` : ''}
               </p>
 
+              {/* Prominent Play CTA + compact secondary actions */}
               <div className="mt-7 flex flex-wrap items-center gap-2.5">
                 {isDownloading ? (
-                  <div className="relative flex h-11 min-w-[200px] items-center justify-between gap-4 overflow-hidden rounded-[12px] border border-white/30 bg-black/55 backdrop-blur-md px-5">
+                  <div className="relative flex h-12 min-w-[210px] items-center justify-between gap-4 overflow-hidden rounded-[12px] border border-white/30 bg-black/55 backdrop-blur-md px-5">
                     <div
                       className="bento-progress-fill absolute inset-y-0 left-0"
                       style={{ width: `${Math.max(4, progressPct)}%` }}
@@ -186,7 +231,7 @@ export function HomeView({
                     id="kill-instance-btn"
                     type="button"
                     onClick={onKill}
-                    className="inline-flex h-11 items-center justify-center gap-2.5 rounded-[12px] border border-red-500/50 bg-red-500/20 backdrop-blur-md px-7 text-[13.5px] font-bold tracking-[0.06em] text-red-100 hover:bg-red-500/35 transition-colors cursor-pointer"
+                    className="inline-flex h-12 items-center justify-center gap-2.5 rounded-[12px] border border-red-500/50 bg-red-500/20 backdrop-blur-md px-8 text-[14px] font-bold tracking-[0.06em] text-red-100 hover:bg-red-500/35 transition-colors cursor-pointer"
                   >
                     <Square className="h-3.5 w-3.5 fill-current" />
                     Stop
@@ -199,43 +244,47 @@ export function HomeView({
                     onClick={() => onLaunch(selectedInstance.id)}
                     title={
                       selectedInstance.quickConnectServer
-                        ? `Quick-connect to ${selectedInstance.quickConnectServer}`
-                        : undefined
+                        ? `Play & connect to ${selectedInstance.quickConnectServer}`
+                        : `Play ${selectedInstance.name}`
                     }
-                    className="bento-btn-accent inline-flex h-11 items-center justify-center gap-2.5 rounded-[12px] px-8 text-[13.5px] font-bold tracking-[0.04em] disabled:opacity-45 cursor-pointer"
+                    className="bento-btn-accent inline-flex h-12 items-center justify-center gap-2.5 rounded-[12px] px-9 text-[14px] font-bold tracking-[0.04em] disabled:opacity-45 cursor-pointer"
                   >
                     <Play className="h-4 w-4 fill-current" />
-                    Launch
-                    {selectedInstance.quickConnectServer && (
-                      <span
-                        className="inline-flex max-w-[140px] items-center gap-1 rounded-[6px] bg-black/15 px-1.5 py-0.5 font-mono-code text-[10px] font-semibold tracking-normal"
-                        aria-label={`Auto-joins ${selectedInstance.quickConnectServer}`}
-                      >
-                        <Server className="h-2.5 w-2.5 shrink-0" />
-                        <span className="truncate">{selectedInstance.quickConnectServer}</span>
-                      </span>
-                    )}
+                    Play
                   </button>
                 )}
 
                 <button
                   type="button"
                   onClick={() => onOpenFolder(selectedInstance.id)}
-                  className="flex h-11 w-11 items-center justify-center rounded-[12px] border border-white/[0.16] bg-white/[0.08] backdrop-blur-md text-zinc-200 hover:bg-white/[0.16] hover:border-white/30 hover:text-white transition-colors cursor-pointer"
-                  aria-label="Open profile folder"
-                  title="Open folder"
+                  className="inline-flex h-12 items-center justify-center gap-2 rounded-[12px] border border-white/[0.16] bg-white/[0.08] backdrop-blur-md px-3.5 text-[12px] font-medium text-zinc-200 hover:bg-white/[0.16] hover:border-white/30 hover:text-white transition-colors cursor-pointer"
+                  aria-label="Open folder"
+                  title="Open Folder"
                 >
-                  <FolderOpen className="h-4 w-4" strokeWidth={1.8} />
+                  <FolderOpen className="h-4 w-4 shrink-0" strokeWidth={1.8} />
+                  <span className="hidden sm:inline">Folder</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onNavigate('console')}
+                  className="inline-flex h-12 items-center justify-center gap-2 rounded-[12px] border border-white/[0.16] bg-white/[0.08] backdrop-blur-md px-3.5 text-[12px] font-medium text-zinc-200 hover:bg-white/[0.16] hover:border-white/30 hover:text-white transition-colors cursor-pointer"
+                  aria-label="Open console"
+                  title="Open Console"
+                >
+                  <Terminal className="h-4 w-4 shrink-0" strokeWidth={1.8} />
+                  <span className="hidden sm:inline">Console</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => onEditInstance(selectedInstance)}
-                  className="flex h-11 w-11 items-center justify-center rounded-[12px] border border-white/[0.16] bg-white/[0.08] backdrop-blur-md text-zinc-200 hover:bg-white/[0.16] hover:border-white/30 hover:text-white transition-colors cursor-pointer"
-                  aria-label="Profile settings"
-                  title="Profile settings"
+                  className="inline-flex h-12 items-center justify-center gap-2 rounded-[12px] border border-white/[0.16] bg-white/[0.08] backdrop-blur-md px-3.5 text-[12px] font-medium text-zinc-200 hover:bg-white/[0.16] hover:border-white/30 hover:text-white transition-colors cursor-pointer"
+                  aria-label="Instance settings"
+                  title="Instance Settings"
                 >
-                  <SlidersHorizontal className="h-4 w-4" strokeWidth={1.8} />
+                  <SlidersHorizontal className="h-4 w-4 shrink-0" strokeWidth={1.8} />
+                  <span className="hidden sm:inline">Settings</span>
                 </button>
               </div>
             </>
@@ -251,7 +300,7 @@ export function HomeView({
                 <button
                   type="button"
                   onClick={onNewInstance}
-                  className="bento-btn-accent inline-flex h-11 items-center justify-center gap-2 rounded-[12px] px-7 text-[13.5px] font-bold tracking-[0.04em] cursor-pointer"
+                  className="bento-btn-accent inline-flex h-12 items-center justify-center gap-2 rounded-[12px] px-7 text-[14px] font-bold tracking-[0.04em] cursor-pointer"
                 >
                   <Plus className="h-4 w-4" strokeWidth={2.4} />
                   New Profile
@@ -262,64 +311,70 @@ export function HomeView({
         </div>
       </div>
 
-      {/* Bottom Profile Artwork Carousel + Grid Button */}
-      <div className="relative z-10 flex items-end gap-3 px-10 md:px-14 pb-8 pt-2">
-        <div className="flex min-w-0 items-center gap-3 overflow-x-auto pb-0.5">
-          {carouselInstances.map((inst) => {
-            const active = selectedInstance?.id === inst.id;
-            const banner = getVersionBanner(inst.mcVersion);
-            return (
-              <button
-                key={inst.id}
-                type="button"
-                onClick={() => onSelectInstance(inst.id)}
-                className={`group relative h-[94px] w-[184px] sm:w-[206px] shrink-0 overflow-hidden rounded-[14px] text-left transition-all duration-150 cursor-pointer ${
-                  active
-                    ? 'border border-white/95 opacity-100 shadow-[0_10px_30px_rgba(0,0,0,0.65)]'
-                    : 'border border-white/[0.14] opacity-72 hover:opacity-100 hover:border-white/45'
-                }`}
-                aria-pressed={active}
-                aria-label={`Select profile ${inst.name}`}
-              >
-                <VersionBanner
-                  src={banner.src}
-                  fallbackSrc={banner.fallbackSrc}
-                  scrim="none"
-                  className="absolute inset-0"
-                  imgClassName="transition-transform duration-300 group-hover:scale-105"
-                />
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-0"
-                  style={{
-                    background:
-                      'linear-gradient(180deg, rgba(5,5,5,0.06) 0%, rgba(5,5,5,0.42) 55%, rgba(5,5,5,0.92) 100%)',
-                  }}
-                />
-                <div className="relative z-10 flex h-full flex-col justify-end p-3">
-                  <div className="truncate text-[13px] font-bold text-white leading-tight drop-shadow-[0_1px_6px_rgba(0,0,0,0.8)]">
-                    {inst.name}
+      {/* Remaining instances cleanly listed below */}
+      <div className="relative z-10 flex items-center justify-between gap-3 px-10 md:px-14 pb-8 pt-2">
+        {otherInstances.length > 0 ? (
+          <>
+            <div className="flex min-w-0 items-center gap-2.5 overflow-x-auto pb-0.5">
+              {otherInstances.map((inst) => (
+                <button
+                  key={inst.id}
+                  type="button"
+                  onClick={() => onSelectInstance(inst.id)}
+                  className="group flex h-[62px] w-[196px] shrink-0 flex-col justify-center rounded-[12px] border border-white/[0.12] bg-black/45 backdrop-blur-md px-3.5 text-left transition-all duration-150 hover:border-white/35 hover:bg-black/60 cursor-pointer"
+                  aria-label={`Select profile ${inst.name}`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate text-[13px] font-semibold text-zinc-100 group-hover:text-white leading-tight">
+                      {inst.name}
+                    </span>
+                    {inst.quickConnectServer && (
+                      <Server
+                        className="h-3 w-3 shrink-0 text-zinc-400"
+                        aria-label={`Quick-connect: ${inst.quickConnectServer}`}
+                      />
+                    )}
                   </div>
-                  <div className="mt-0.5 truncate text-[10.5px] font-medium text-zinc-300/90 tabular-nums">
+                  <div className="mt-0.5 truncate text-[11px] font-medium text-zinc-400 tabular-nums">
                     {inst.mcVersion} · {inst.loader}
                   </div>
-                </div>
-              </button>
-            );
-          })}
-        </div>
+                </button>
+              ))}
+            </div>
 
-        {/* Compact Grid Button opening Profiles */}
-        <button
-          id="open-profiles-grid-btn"
-          type="button"
-          onClick={() => onNavigate('instances')}
-          className="flex h-[94px] w-[62px] shrink-0 items-center justify-center rounded-[14px] border border-white/[0.14] bg-white/[0.06] backdrop-blur-md text-zinc-300 hover:bg-white/[0.14] hover:border-white/40 hover:text-white transition-all cursor-pointer"
-          aria-label="Open all profiles"
-          title="All profiles"
-        >
-          <LayoutGrid className="h-5 w-5" strokeWidth={1.8} />
-        </button>
+            <button
+              id="open-profiles-grid-btn"
+              type="button"
+              onClick={() => onNavigate('instances')}
+              className="flex h-[62px] shrink-0 items-center justify-center gap-2 rounded-[12px] border border-white/[0.12] bg-white/[0.06] backdrop-blur-md px-4 text-[12px] font-medium text-zinc-300 hover:bg-white/[0.14] hover:border-white/35 hover:text-white transition-all cursor-pointer"
+              aria-label="Open all profiles"
+              title="All profiles"
+            >
+              <LayoutGrid className="h-4 w-4" strokeWidth={1.8} />
+              <span className="hidden sm:inline">All</span>
+            </button>
+          </>
+        ) : (
+          <div className="flex items-center gap-2">
+            <button
+              id="open-profiles-grid-btn"
+              type="button"
+              onClick={() => onNavigate('instances')}
+              className="inline-flex h-9 items-center gap-1.5 rounded-[10px] border border-white/[0.12] bg-white/[0.05] backdrop-blur-md px-3.5 text-[11.5px] font-medium text-zinc-300 hover:bg-white/[0.12] hover:text-white transition-colors cursor-pointer"
+            >
+              <LayoutGrid className="h-3.5 w-3.5" strokeWidth={1.8} />
+              All Profiles
+            </button>
+            <button
+              type="button"
+              onClick={onNewInstance}
+              className="inline-flex h-9 items-center gap-1.5 rounded-[10px] border border-white/[0.12] bg-white/[0.05] backdrop-blur-md px-3.5 text-[11.5px] font-medium text-zinc-300 hover:bg-white/[0.12] hover:text-white transition-colors cursor-pointer"
+            >
+              <Plus className="h-3.5 w-3.5" strokeWidth={2} />
+              New Profile
+            </button>
+          </div>
+        )}
       </div>
     </section>
   );

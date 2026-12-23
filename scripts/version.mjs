@@ -48,17 +48,42 @@ function setCargoTomlVersion(content, nextVersion) {
 }
 
 function getCargoLockVersion(content) {
-  const re = new RegExp(`^name\\s*=\\s*"${PACKAGE_NAME}"\\r?\\nversion\\s*=\\s*"([^"]+)"`, 'm');
+  const re = new RegExp(
+    `^\\[\\[package\\]\\]\\r?\\nname\\s*=\\s*"${PACKAGE_NAME}"\\r?\\nversion\\s*=\\s*"([^"]+)"`,
+    'm'
+  );
   const match = content.match(re);
   return match ? match[1] : null;
 }
 
 function setCargoLockVersion(content, nextVersion) {
-  const re = new RegExp(`^(name\\s*=\\s*"${PACKAGE_NAME}"\\r?\\nversion\\s*=\\s*")([^"]+)(")`, 'm');
+  const re = new RegExp(
+    `^(\\[\\[package\\]\\]\\r?\\nname\\s*=\\s*"${PACKAGE_NAME}"\\r?\\nversion\\s*=\\s*")([^"]+)(")`,
+    'm'
+  );
   if (!re.test(content)) {
     throw new Error(`Could not locate ${PACKAGE_NAME} package entry in src-tauri/Cargo.lock`);
   }
   return content.replace(re, `$1${nextVersion}$3`);
+}
+
+function syncCargoLockToCargoToml() {
+  const cargoToml = fs.readFileSync(FILES.cargoToml, 'utf8');
+  const targetVersion = getCargoTomlVersion(cargoToml);
+  if (!targetVersion) {
+    throw new Error('Could not locate version field in src-tauri/Cargo.toml');
+  }
+  const cargoLock = fs.readFileSync(FILES.cargoLock, 'utf8');
+  const currentLockVersion = getCargoLockVersion(cargoLock);
+  if (!currentLockVersion) {
+    throw new Error(`Could not locate ${PACKAGE_NAME} package entry in src-tauri/Cargo.lock`);
+  }
+  if (currentLockVersion === targetVersion) {
+    return { version: targetVersion, updated: false };
+  }
+  const nextLock = setCargoLockVersion(cargoLock, targetVersion);
+  fs.writeFileSync(FILES.cargoLock, nextLock, 'utf8');
+  return { version: targetVersion, updated: true, previous: currentLockVersion };
 }
 
 function setTauriFallbackVersion(content, nextVersion) {
@@ -178,8 +203,11 @@ function updateChangelog(prevVersion, nextVersion) {
 
 function parseCheckArgs(args) {
   let tag = null;
+  let sync = false;
   for (let i = 0; i < args.length; i += 1) {
-    if (args[i] === '--tag') {
+    if (args[i] === '--sync') {
+      sync = true;
+    } else if (args[i] === '--tag') {
       tag = args[i + 1] ?? null;
       if (!tag) throw new Error('Missing value for --tag');
       i += 1;
@@ -189,7 +217,7 @@ function parseCheckArgs(args) {
       throw new Error(`Unknown option: ${args[i]}`);
     }
   }
-  return { tag };
+  return { tag, sync };
 }
 
 function parseBumpArgs(args) {
@@ -210,9 +238,29 @@ function parseBumpArgs(args) {
 }
 
 function runCheck(args) {
-  const { tag } = parseCheckArgs(args);
+  const { tag, sync } = parseCheckArgs(args);
+  if (sync) {
+    const res = syncCargoLockToCargoToml();
+    if (res.updated) {
+      console.log(`Synced src-tauri/Cargo.lock (${PACKAGE_NAME}): ${res.previous} -> ${res.version}`);
+    }
+  }
   const { version, entries } = assertInSync(tag);
   console.log(`Versions in sync: ${version}${tag ? ` (matches tag ${tag})` : ''}`);
+  for (const e of entries) {
+    console.log(`  - ${e.label}: ${e.version}`);
+  }
+}
+
+function runSync() {
+  const res = syncCargoLockToCargoToml();
+  if (res.updated) {
+    console.log(`Synced src-tauri/Cargo.lock (${PACKAGE_NAME}): ${res.previous} -> ${res.version}`);
+  } else {
+    console.log(`src-tauri/Cargo.lock (${PACKAGE_NAME}) already matches Cargo.toml (${res.version})`);
+  }
+  const { version, entries } = assertInSync();
+  console.log(`Versions in sync: ${version}`);
   for (const e of entries) {
     console.log(`  - ${e.label}: ${e.version}`);
   }
@@ -297,11 +345,14 @@ try {
   const [command, ...rest] = process.argv.slice(2);
   if (command === 'check') {
     runCheck(rest);
+  } else if (command === 'sync') {
+    runSync();
   } else if (command === 'bump') {
     runBump(rest);
   } else {
     console.error('Usage:');
-    console.error('  node scripts/version.mjs check [--tag vX.Y.Z]');
+    console.error('  node scripts/version.mjs check [--sync] [--tag vX.Y.Z]');
+    console.error('  node scripts/version.mjs sync');
     console.error('  node scripts/version.mjs bump <patch|minor|major|X.Y.Z> [--dry-run] [--commit]');
     process.exit(1);
   }
