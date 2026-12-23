@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.1](https://github.com/NaiiJea/Loser-Launcher/compare/v1.0.0...v1.0.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* **launch:** upgrade legacy gson classpath and unlock mod browser filters ([#53](https://github.com/NaiiJea/Loser-Launcher/issues/53)) ([2b46e26](https://github.com/NaiiJea/Loser-Launcher/commit/2b46e264df7797dcc2671b010109cae9c57fd522))
+
 ## [1.0.0](https://github.com/NaiiJea/Loser-Launcher/compare/v1.0.0-beta.7...v1.0.0) (2026-12-23)
 
 
