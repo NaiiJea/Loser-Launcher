@@ -137,6 +137,7 @@ export interface ModrinthModHit {
   downloads: number;
   iconUrl: string | null;
   categories: string[];
+  versions?: string[];
   latestVersion: string | null;
 }
 

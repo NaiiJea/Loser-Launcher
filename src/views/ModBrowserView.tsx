@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Search, Loader2, Trash2, Package, Check, Download } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Search, Loader2, Trash2, Package, Check, Download, AlertTriangle, X } from 'lucide-react';
 import { api } from '../lib/tauri';
 import { BentoCard } from '../components/BentoCard';
 import type { InstalledMod, Instance, ModrinthModHit } from '../types/launcher';
@@ -18,6 +18,62 @@ const CATEGORIES = [
   { id: 'decoration', label: 'VISUAL' },
   { id: 'worldgen', label: 'WORLD' },
 ];
+
+const LOADER_OPTIONS = [
+  { id: '', label: 'All Loaders' },
+  { id: 'fabric', label: 'Fabric' },
+  { id: 'ornithe', label: 'Ornithe' },
+  { id: 'forge', label: 'Forge' },
+  { id: 'neoforge', label: 'NeoForge' },
+  { id: 'quilt', label: 'Quilt' },
+];
+
+const KNOWN_LOADERS = new Set(['fabric', 'ornithe', 'forge', 'neoforge', 'quilt']);
+
+interface ModCompatibility {
+  versionMismatch: boolean;
+  loaderMismatch: boolean;
+  badge: string | null;
+}
+
+function checkModCompatibility(
+  hit: ModrinthModHit,
+  instance: Instance | null
+): ModCompatibility {
+  if (!instance) {
+    return { versionMismatch: false, loaderMismatch: false, badge: null };
+  }
+
+  const versionList = hit.versions ?? [];
+  const versionMismatch =
+    versionList.length > 0 && !versionList.includes(instance.mcVersion);
+
+  const instanceLoader = instance.loader.toLowerCase();
+  const modLoaders = hit.categories
+    .map((c) => c.toLowerCase())
+    .filter((c) => KNOWN_LOADERS.has(c));
+
+  let loaderMismatch = false;
+  if (instanceLoader !== 'vanilla' && modLoaders.length > 0) {
+    if (instanceLoader === 'ornithe') {
+      loaderMismatch =
+        !modLoaders.includes('ornithe') && !modLoaders.includes('fabric');
+    } else {
+      loaderMismatch = !modLoaders.includes(instanceLoader);
+    }
+  }
+
+  let badge: string | null = null;
+  if (versionMismatch && loaderMismatch) {
+    badge = 'DIFF VERSION/LOADER';
+  } else if (versionMismatch) {
+    badge = 'DIFF VERSION';
+  } else if (loaderMismatch) {
+    badge = 'DIFF LOADER';
+  }
+
+  return { versionMismatch, loaderMismatch, badge };
+}
 
 function formatDownloads(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
@@ -40,20 +96,90 @@ export function ModBrowserView({
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('');
   const [sort, setSort] = useState('downloads');
+  const [matchInstance, setMatchInstance] = useState(Boolean(selectedInstance));
+  const [filterVersion, setFilterVersion] = useState(selectedInstance?.mcVersion ?? '');
+  const [filterLoader, setFilterLoader] = useState(
+    selectedInstance && selectedInstance.loader !== 'Vanilla'
+      ? selectedInstance.loader.toLowerCase()
+      : ''
+  );
+  const [mcVersions, setMcVersions] = useState<string[]>([]);
   const [results, setResults] = useState<ModrinthModHit[]>([]);
   const [searching, setSearching] = useState(false);
   const [installed, setInstalled] = useState<InstalledMod[]>([]);
   const [installingId, setInstallingId] = useState<string | null>(null);
   const [installedSlugs, setInstalledSlugs] = useState<Set<string>>(new Set());
+  const [pendingMismatch, setPendingMismatch] = useState<{
+    hit: ModrinthModHit;
+    compat: ModCompatibility;
+  } | null>(null);
   const searchSeqRef = useRef(0);
   const installedSeqRef = useRef(0);
 
   const selectedId = selectedInstance?.id ?? null;
 
   useEffect(() => {
+    let active = true;
+    api
+      .getMinecraftVersions()
+      .then((list) => {
+        if (!active) return;
+        const releases = list
+          .filter((v) => v.versionType === 'release')
+          .map((v) => v.id);
+        setMcVersions(releases);
+      })
+      .catch(() => {
+        if (active) setMcVersions([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
     setInstalledSlugs(new Set());
-    setResults([]);
+    setPendingMismatch(null);
+    if (selectedInstance) {
+      setMatchInstance(true);
+      setFilterVersion(selectedInstance.mcVersion);
+      setFilterLoader(
+        selectedInstance.loader === 'Vanilla'
+          ? ''
+          : selectedInstance.loader.toLowerCase()
+      );
+    } else {
+      setMatchInstance(false);
+      setFilterVersion('');
+      setFilterLoader('');
+    }
+    // Only reset filters when switching the selected instance ID.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedId]);
+
+  const versionOptions = useMemo(() => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    const push = (v: string) => {
+      const trimmed = v.trim();
+      if (!trimmed || seen.has(trimmed)) return;
+      seen.add(trimmed);
+      out.push(trimmed);
+    };
+    if (selectedInstance) push(selectedInstance.mcVersion);
+    if (filterVersion) push(filterVersion);
+    mcVersions.forEach(push);
+    return out;
+  }, [selectedInstance, filterVersion, mcVersions]);
+
+  const effectiveMcVersion =
+    matchInstance && selectedInstance ? selectedInstance.mcVersion : filterVersion;
+  const effectiveLoader =
+    matchInstance && selectedInstance
+      ? selectedInstance.loader === 'Vanilla'
+        ? ''
+        : selectedInstance.loader.toLowerCase()
+      : filterLoader;
 
   const refreshInstalled = useCallback(async () => {
     const seq = ++installedSeqRef.current;
@@ -81,14 +207,13 @@ export function ModBrowserView({
   }, [refreshInstalled]);
 
   const runSearch = useCallback(async () => {
-    if (!selectedInstance) return;
     const seq = ++searchSeqRef.current;
     setSearching(true);
     try {
       const res = await api.searchModrinthMods({
         query,
-        mcVersion: selectedInstance.mcVersion,
-        loader: selectedInstance.loader,
+        mcVersion: effectiveMcVersion,
+        loader: effectiveLoader,
         category: category || undefined,
         sort,
         limit: 25,
@@ -105,10 +230,10 @@ export function ModBrowserView({
         setSearching(false);
       }
     }
-  }, [selectedInstance, query, category, sort, onNotify]);
+  }, [query, effectiveMcVersion, effectiveLoader, category, sort, onNotify]);
 
   useEffect(() => {
-    if (subTab === 'browse' && selectedInstance) {
+    if (subTab === 'browse') {
       const timer = window.setTimeout(runSearch, 180);
       return () => {
         window.clearTimeout(timer);
@@ -116,22 +241,43 @@ export function ModBrowserView({
       };
     }
     return undefined;
-  }, [subTab, selectedInstance, runSearch]);
+  }, [subTab, runSearch]);
 
-  if (!selectedInstance) {
-    return (
-      <div className="flex h-full w-full items-center justify-center">
-        <BentoCard className="flex h-[180px] w-[320px] items-center justify-center text-[11px] font-semibold uppercase tracking-[0.16em] text-zinc-500">
-          NO PROFILE
-        </BentoCard>
-      </div>
+  const handleToggleMatchInstance = () => {
+    if (!selectedInstance) return;
+    setMatchInstance(true);
+    setFilterVersion(selectedInstance.mcVersion);
+    setFilterLoader(
+      selectedInstance.loader === 'Vanilla'
+        ? ''
+        : selectedInstance.loader.toLowerCase()
     );
-  }
+  };
 
-  const handleInstall = async (hit: ModrinthModHit) => {
+  const handleSelectAllVersionsAndLoaders = () => {
+    setMatchInstance(false);
+    setFilterVersion('');
+    setFilterLoader('');
+  };
+
+  const handleVersionChange = (next: string) => {
+    setMatchInstance(false);
+    setFilterVersion(next);
+  };
+
+  const handleLoaderChange = (next: string) => {
+    setMatchInstance(false);
+    setFilterLoader(next);
+  };
+
+  const performInstall = async (
+    hit: ModrinthModHit,
+    overrides?: { mcVersion?: string; loader?: string }
+  ) => {
+    if (!selectedInstance) return;
     setInstallingId(hit.projectId);
     try {
-      await api.installModrinthMod(selectedInstance.id, hit.projectId);
+      await api.installModrinthMod(selectedInstance.id, hit.projectId, overrides);
       setInstalledSlugs((prev) => new Set(prev).add(hit.slug.toLowerCase()));
       await refreshInstalled();
       onModsChanged();
@@ -143,7 +289,27 @@ export function ModBrowserView({
     }
   };
 
+  const handleInstallClick = (hit: ModrinthModHit, compat: ModCompatibility) => {
+    if (!selectedInstance) return;
+    if (compat.versionMismatch || compat.loaderMismatch) {
+      setPendingMismatch({ hit, compat });
+      return;
+    }
+    void performInstall(hit);
+  };
+
+  const handleConfirmMismatchInstall = () => {
+    if (!pendingMismatch) return;
+    const { hit } = pendingMismatch;
+    setPendingMismatch(null);
+    void performInstall(hit, {
+      mcVersion: effectiveMcVersion,
+      loader: effectiveLoader,
+    });
+  };
+
   const handleToggleMod = async (mod: InstalledMod) => {
+    if (!selectedInstance) return;
     try {
       await api.toggleInstanceMod(selectedInstance.id, mod.fileName, !mod.enabled);
       await refreshInstalled();
@@ -153,6 +319,7 @@ export function ModBrowserView({
   };
 
   const handleDeleteMod = async (mod: InstalledMod) => {
+    if (!selectedInstance) return;
     try {
       await api.deleteInstanceMod(selectedInstance.id, mod.fileName);
       const normFile = mod.fileName.toLowerCase().replace(/[-_]/g, '');
@@ -189,9 +356,15 @@ export function ModBrowserView({
           <h1 className="text-[13.5px] font-bold uppercase tracking-[0.16em] text-white">
             MODS
           </h1>
-          <span className="bento-pill-accent rounded-[8px] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider tabular-nums">
-            {selectedInstance.mcVersion} · {selectedInstance.loader.toUpperCase()}
-          </span>
+          {selectedInstance ? (
+            <span className="bento-pill-accent rounded-[8px] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider tabular-nums">
+              {selectedInstance.mcVersion} · {selectedInstance.loader.toUpperCase()}
+            </span>
+          ) : (
+            <span className="rounded-[8px] border border-white/[0.08] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+              NO PROFILE
+            </span>
+          )}
         </div>
 
         <div className="bento-inner flex items-center gap-0.5 p-0.5">
@@ -224,50 +397,109 @@ export function ModBrowserView({
       <BentoCard className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {subTab === 'browse' ? (
           <>
-            <div className="flex flex-wrap items-center gap-2 border-b border-white/[0.08] px-4 py-3 shrink-0">
-              <div className="relative flex-1 min-w-[180px]">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
-                <input
-                  id="modrinth-search-input"
-                  type="text"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') runSearch();
-                  }}
-                  placeholder="SEARCH"
-                  className="bento-input h-8 w-full pl-8 pr-3 text-[11px] font-medium tracking-wider"
-                />
+            <div className="flex flex-col gap-2.5 border-b border-white/[0.08] px-4 py-3 shrink-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative flex-1 min-w-[180px]">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
+                  <input
+                    id="modrinth-search-input"
+                    type="text"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') void runSearch();
+                    }}
+                    placeholder="SEARCH"
+                    className="bento-input h-8 w-full pl-8 pr-3 text-[11px] font-medium tracking-wider"
+                  />
+                </div>
+
+                <div className="flex items-center gap-1">
+                  {CATEGORIES.map((c) => (
+                    <button
+                      key={c.id || 'all'}
+                      type="button"
+                      onClick={() => setCategory(c.id)}
+                      className={`rounded-[8px] border px-2 py-1 text-[9.5px] font-semibold tracking-wider transition-colors cursor-pointer ${
+                        category === c.id
+                          ? 'bento-pill-accent'
+                          : 'border-white/[0.08] text-zinc-500 hover:text-white'
+                      }`}
+                    >
+                      {c.label}
+                    </button>
+                  ))}
+                </div>
+
+                <select
+                  value={sort}
+                  onChange={(e) => setSort(e.target.value)}
+                  className="bento-input h-8 px-2.5 text-[10px] font-semibold uppercase tracking-wider"
+                  aria-label="Sort"
+                >
+                  <option value="downloads">POPULAR</option>
+                  <option value="relevance">RELEVANT</option>
+                  <option value="updated">UPDATED</option>
+                  <option value="newest">NEWEST</option>
+                </select>
               </div>
 
-              <div className="flex items-center gap-1">
-                {CATEGORIES.map((c) => (
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="bento-inner flex items-center gap-0.5 p-0.5">
                   <button
-                    key={c.id || 'all'}
                     type="button"
-                    onClick={() => setCategory(c.id)}
-                    className={`rounded-[8px] border px-2 py-1 text-[9.5px] font-semibold tracking-wider transition-colors cursor-pointer ${
-                      category === c.id
-                        ? 'bento-pill-accent'
-                        : 'border-white/[0.08] text-zinc-500 hover:text-white'
+                    disabled={!selectedInstance}
+                    onClick={handleToggleMatchInstance}
+                    className={`rounded-[8px] px-2.5 py-1 text-[9.5px] font-semibold uppercase tracking-wider transition-colors ${
+                      !selectedInstance
+                        ? 'text-zinc-600 cursor-not-allowed'
+                        : matchInstance
+                          ? 'bg-white/[0.12] text-white cursor-pointer'
+                          : 'text-zinc-500 hover:text-zinc-200 cursor-pointer'
                     }`}
                   >
-                    {c.label}
+                    MATCH INSTANCE
                   </button>
-                ))}
-              </div>
+                  <button
+                    type="button"
+                    onClick={handleSelectAllVersionsAndLoaders}
+                    className={`rounded-[8px] px-2.5 py-1 text-[9.5px] font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
+                      !matchInstance && !filterVersion && !filterLoader
+                        ? 'bg-white/[0.12] text-white'
+                        : 'text-zinc-500 hover:text-zinc-200'
+                    }`}
+                  >
+                    ALL
+                  </button>
+                </div>
 
-              <select
-                value={sort}
-                onChange={(e) => setSort(e.target.value)}
-                className="bento-input h-8 px-2.5 text-[10px] font-semibold uppercase tracking-wider"
-                aria-label="Sort"
-              >
-                <option value="downloads">POPULAR</option>
-                <option value="relevance">RELEVANT</option>
-                <option value="updated">UPDATED</option>
-                <option value="newest">NEWEST</option>
-              </select>
+                <select
+                  value={effectiveMcVersion}
+                  onChange={(e) => handleVersionChange(e.target.value)}
+                  className="bento-input h-7 px-2 text-[10px] font-semibold tracking-wider tabular-nums"
+                  aria-label="Minecraft version filter"
+                >
+                  <option value="">All Versions</option>
+                  {versionOptions.map((ver) => (
+                    <option key={ver} value={ver}>
+                      {ver}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  value={effectiveLoader}
+                  onChange={(e) => handleLoaderChange(e.target.value)}
+                  className="bento-input h-7 px-2 text-[10px] font-semibold uppercase tracking-wider"
+                  aria-label="Mod loader filter"
+                >
+                  {LOADER_OPTIONS.map((opt) => (
+                    <option key={opt.id || 'all'} value={opt.id}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
 
             <div className="min-h-0 flex-1 overflow-y-auto p-4">
@@ -283,8 +515,9 @@ export function ModBrowserView({
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
                   {results.map((hit) => {
-                    const already = isModInstalled(hit);
+                    const already = selectedInstance ? isModInstalled(hit) : false;
                     const installing = installingId === hit.projectId;
+                    const compat = checkModCompatibility(hit, selectedInstance);
                     return (
                       <article
                         key={hit.projectId}
@@ -329,6 +562,13 @@ export function ModBrowserView({
                               </div>
                             </>
                           )}
+
+                          {compat.badge && (
+                            <span className="absolute right-2.5 top-2.5 z-20 inline-flex items-center gap-1 rounded-full border border-amber-400/30 bg-amber-500/15 px-2 py-0.5 text-[8.5px] font-semibold uppercase tracking-wider text-amber-300 backdrop-blur-sm">
+                              <AlertTriangle className="h-2.5 w-2.5 shrink-0" />
+                              {compat.badge}
+                            </span>
+                          )}
                         </div>
 
                         {/* Body */}
@@ -354,12 +594,15 @@ export function ModBrowserView({
 
                             <button
                               type="button"
-                              disabled={already || installing}
-                              onClick={() => handleInstall(hit)}
+                              disabled={!selectedInstance || already || installing}
+                              title={!selectedInstance ? 'Select an instance to install mods' : undefined}
+                              onClick={() => handleInstallClick(hit, compat)}
                               className={`inline-flex h-7 shrink-0 items-center justify-center gap-1 rounded-full px-3 text-[10.5px] font-bold tracking-[0.02em] transition-colors ${
                                 already
                                   ? 'bento-pill-accent cursor-default'
-                                  : 'bento-btn-accent disabled:opacity-60 cursor-pointer'
+                                  : !selectedInstance
+                                    ? 'border border-white/[0.08] bg-white/[0.04] text-zinc-500 cursor-not-allowed'
+                                    : 'bento-btn-accent disabled:opacity-60 cursor-pointer'
                               }`}
                             >
                               {installing ? (
@@ -382,6 +625,10 @@ export function ModBrowserView({
               )}
             </div>
           </>
+        ) : !selectedInstance ? (
+          <div className="flex h-full items-center justify-center text-[11px] font-semibold uppercase tracking-[0.16em] text-zinc-500">
+            NO PROFILE
+          </div>
         ) : (
           <div className="min-h-0 flex-1 overflow-y-auto divide-y divide-white/[0.05]">
             {installed.length === 0 ? (
@@ -431,6 +678,91 @@ export function ModBrowserView({
           </div>
         )}
       </BentoCard>
+
+      {pendingMismatch && selectedInstance && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="mod-mismatch-title"
+          onClick={() => setPendingMismatch(null)}
+        >
+          <div
+            className="w-full max-w-[420px] rounded-[18px] border border-white/[0.12] bg-[#0e0e12] p-5 shadow-[0_24px_64px_rgba(0,0,0,0.75)]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] border border-amber-400/25 bg-amber-500/10 text-amber-300">
+                  <AlertTriangle className="h-4 w-4" />
+                </div>
+                <div>
+                  <h2
+                    id="mod-mismatch-title"
+                    className="text-[13px] font-bold tracking-tight text-white"
+                  >
+                    Compatibility mismatch
+                  </h2>
+                  <p className="text-[11px] text-zinc-400">
+                    {pendingMismatch.hit.title}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPendingMismatch(null)}
+                className="flex h-7 w-7 items-center justify-center rounded-[8px] text-zinc-500 transition-colors hover:bg-white/[0.06] hover:text-zinc-200 cursor-pointer"
+                aria-label="Close"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-2 rounded-[12px] border border-white/[0.08] bg-black/30 p-3 text-[11.5px] leading-relaxed text-zinc-300">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-zinc-500">Active instance</span>
+                <span className="font-semibold text-white tabular-nums">
+                  {selectedInstance.mcVersion} · {selectedInstance.loader}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-zinc-500">Download target</span>
+                <span className="font-semibold text-amber-300 tabular-nums">
+                  {effectiveMcVersion || 'Any version'} ·{' '}
+                  {effectiveLoader ? effectiveLoader.toUpperCase() : 'Any loader'}
+                </span>
+              </div>
+            </div>
+
+            <p className="mt-3 text-[11px] leading-relaxed text-zinc-400">
+              This mod does not list support for your active instance&apos;s{' '}
+              {pendingMismatch.compat.versionMismatch && pendingMismatch.compat.loaderMismatch
+                ? 'Minecraft version and mod loader'
+                : pendingMismatch.compat.versionMismatch
+                  ? 'Minecraft version'
+                  : 'mod loader'}
+              . Installing it may cause crashes or fail to load.
+            </p>
+
+            <div className="mt-4 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingMismatch(null)}
+                className="bento-btn-ghost h-8 rounded-[10px] px-3.5 text-[10.5px] font-semibold uppercase tracking-wider text-zinc-300 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmMismatchInstall}
+                className="h-8 rounded-[10px] border border-amber-400/35 bg-amber-500/20 px-3.5 text-[10.5px] font-semibold uppercase tracking-wider text-amber-200 transition-colors hover:bg-amber-500/30 cursor-pointer"
+              >
+                Install Anyway
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -25,6 +25,8 @@ pub struct ModrinthModHit {
     pub downloads: u64,
     pub icon_url: Option<String>,
     pub categories: Vec<String>,
+    #[serde(default)]
+    pub versions: Vec<String>,
     pub latest_version: Option<String>,
 }
 
@@ -139,6 +141,15 @@ pub async fn search_mods(
                                     .collect()
                             })
                             .unwrap_or_default(),
+                        versions: h
+                            .get("versions")
+                            .and_then(|v| v.as_array())
+                            .map(|vs| {
+                                vs.iter()
+                                    .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                                    .collect()
+                            })
+                            .unwrap_or_default(),
                         latest_version: h
                             .get("latest_version")
                             .and_then(|v| v.as_str())
@@ -168,14 +179,18 @@ pub async fn install_mod_to_instance(
         "{MODRINTH_API_BASE}/project/{}/version",
         urlencoding::encode(project_id)
     );
-    let game_versions_param = serde_json::to_string(&vec![mc_version])?;
+    let game_versions_param = if !mc_version.trim().is_empty() {
+        Some(serde_json::to_string(&vec![mc_version.trim()])?)
+    } else {
+        None
+    };
     let mut selected_opt: Option<Value> = None;
 
     for loaders_candidate in loader_query_candidates(loader) {
-        let mut req = client
-            .get(&endpoint)
-            .header("User-Agent", USER_AGENT)
-            .query(&[("game_versions", game_versions_param.as_str())]);
+        let mut req = client.get(&endpoint).header("User-Agent", USER_AGENT);
+        if let Some(ref gvp) = game_versions_param {
+            req = req.query(&[("game_versions", gvp.as_str())]);
+        }
 
         let loaders_param = if !loaders_candidate.is_empty() {
             Some(serde_json::to_string(&loaders_candidate)?)
@@ -267,6 +282,10 @@ mod tests {
         let vanilla = build_search_facets("1.8.9", "Vanilla", None);
         let parsed_v: Vec<Vec<String>> = serde_json::from_str(&vanilla).unwrap();
         assert_eq!(parsed_v.len(), 2);
+
+        let all = build_search_facets("", "", None);
+        let parsed_all: Vec<Vec<String>> = serde_json::from_str(&all).unwrap();
+        assert_eq!(parsed_all, vec![vec!["project_type:mod".to_string()]]);
     }
 
     #[test]
