@@ -12,8 +12,7 @@ import {
   Terminal,
 } from 'lucide-react';
 import tqqBg from '../assets/tqq-bg.jpg';
-import { getVersionBanner } from '../lib/versionBanners';
-import { VersionBanner } from '../components/VersionBanner';
+import { getSurfaceToneStyle } from '../lib/looks';
 import type { JavaMismatchHint } from '../lib/javaVersions';
 import type {
   DownloadProgressEvent,
@@ -95,9 +94,10 @@ export function HomeView({
     ? `${downloadProgress.stage.toUpperCase()} ${progressPct}%`
     : 'STARTING';
 
-  const heroBanner = selectedInstance
-    ? getVersionBanner(selectedInstance.mcVersion)
-    : null;
+  const heroToneStyle = useMemo(
+    () => getSurfaceToneStyle(selectedInstance?.mcVersion ?? 'default'),
+    [selectedInstance?.mcVersion]
+  );
 
   const otherInstances = useMemo(() => {
     return instances
@@ -117,8 +117,8 @@ export function HomeView({
     : null;
 
   return (
-    <section className="relative flex h-full w-full flex-col justify-between overflow-hidden select-none bg-[#050505]">
-      {/* Full-bleed atmospheric background (or subtle TQQ backdrop when easter egg is active) */}
+    <section className="relative flex h-full w-full flex-col justify-between overflow-hidden select-none bg-[var(--bg-base)]">
+      {/* Full-bleed CSS atmospheric backdrop (or TQQ artwork when Quintuplets Mode is active) */}
       {tqqEnabled ? (
         <>
           <img
@@ -133,38 +133,39 @@ export function HomeView({
             className="pointer-events-none absolute inset-0 bg-[#050505]/60"
           />
         </>
-      ) : heroBanner ? (
-        <VersionBanner
-          src={heroBanner.src}
-          fallbackSrc={heroBanner.fallbackSrc}
-          scrim="none"
-          className="pointer-events-none absolute inset-0"
-          imgClassName="scale-[1.01] transition-opacity duration-500"
-        />
       ) : (
-        <span
-          aria-hidden="true"
-          className="pointer-events-none select-none absolute right-6 top-16 text-[180px] lg:text-[240px] font-extrabold leading-none tracking-tighter text-white/[0.03] tabular-nums"
-        >
-          {watermarkText}
-        </span>
+        <>
+          <div
+            aria-hidden="true"
+            style={heroToneStyle}
+            className="look-hero-bg pointer-events-none absolute inset-0 transition-all duration-300"
+          />
+          <span
+            aria-hidden="true"
+            className="pointer-events-none select-none absolute right-8 top-16 text-[160px] lg:text-[220px] font-extrabold leading-none tracking-tighter text-white/[0.03] tabular-nums"
+          >
+            {watermarkText}
+          </span>
+        </>
       )}
 
-      {/* Smooth dark gradient scrims for nav, hero, and bottom list legibility */}
+      {/* Smooth edge vignette scrims for nav, hero, and bottom list legibility */}
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0"
         style={{
-          background:
-            'linear-gradient(180deg, rgba(5,5,5,0.74) 0%, rgba(5,5,5,0.28) 22%, rgba(5,5,5,0.12) 45%, rgba(5,5,5,0.22) 64%, rgba(5,5,5,0.78) 84%, rgba(5,5,5,0.96) 100%)',
+          background: tqqEnabled
+            ? 'linear-gradient(180deg, rgba(5,5,5,0.74) 0%, rgba(5,5,5,0.28) 22%, rgba(5,5,5,0.12) 45%, rgba(5,5,5,0.22) 64%, rgba(5,5,5,0.78) 84%, rgba(5,5,5,0.96) 100%)'
+            : 'linear-gradient(180deg, rgba(5,5,5,0.42) 0%, rgba(5,5,5,0.06) 28%, rgba(5,5,5,0.04) 58%, rgba(5,5,5,0.52) 100%)',
         }}
       />
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0"
         style={{
-          background:
-            'linear-gradient(90deg, rgba(5,5,5,0.86) 0%, rgba(5,5,5,0.56) 38%, rgba(5,5,5,0.18) 68%, rgba(5,5,5,0.06) 100%)',
+          background: tqqEnabled
+            ? 'linear-gradient(90deg, rgba(5,5,5,0.86) 0%, rgba(5,5,5,0.56) 38%, rgba(5,5,5,0.18) 68%, rgba(5,5,5,0.06) 100%)'
+            : 'linear-gradient(90deg, rgba(5,5,5,0.48) 0%, rgba(5,5,5,0.18) 44%, rgba(5,5,5,0) 76%)',
         }}
       />
 
@@ -184,24 +185,24 @@ export function HomeView({
                     Crashed · View Console
                   </button>
                 ) : isRunning ? (
-                  <div className="inline-flex h-7 items-center gap-2 rounded-full border border-white/[0.16] bg-black/55 backdrop-blur-md px-3 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-zinc-100">
+                  <div className="look-pill inline-flex h-7 items-center gap-2 px-3 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-zinc-100">
                     <span className="h-1.5 w-1.5 rounded-full bg-[#34d399] animate-pulse" />
                     Running
                   </div>
                 ) : isDownloading ? (
-                  <div className="inline-flex h-7 items-center gap-2 rounded-full border border-white/[0.16] bg-black/55 backdrop-blur-md px-3 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-zinc-100 tabular-nums">
+                  <div className="look-pill inline-flex h-7 items-center gap-2 px-3 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-zinc-100 tabular-nums">
                     <span className="h-1.5 w-1.5 rounded-full bg-[#fbbf24] animate-pulse" />
                     {stageLabel}
                   </div>
                 ) : (
-                  <span className="inline-flex h-7 items-center rounded-full border border-white/[0.14] bg-black/45 backdrop-blur-md px-3 text-[11px] font-semibold tracking-[0.04em] text-zinc-100 tabular-nums">
+                  <span className="look-pill inline-flex h-7 items-center px-3 text-[11px] font-semibold tracking-[0.04em] text-zinc-100 tabular-nums">
                     {selectedInstance.mcVersion} · {selectedInstance.loader}
                   </span>
                 )}
 
                 {selectedInstance.quickConnectServer && (
                   <span
-                    className="inline-flex h-7 max-w-[260px] items-center gap-1.5 rounded-full border border-white/[0.14] bg-black/45 backdrop-blur-md px-3 text-[11px] font-medium text-zinc-200"
+                    className="look-pill inline-flex h-7 max-w-[260px] items-center gap-1.5 px-3 text-[11px] font-medium text-zinc-200"
                     title={`Quick-connect to ${selectedInstance.quickConnectServer}`}
                   >
                     <Server className="h-3 w-3 shrink-0 text-zinc-300" />
@@ -288,7 +289,7 @@ export function HomeView({
                 <button
                   type="button"
                   onClick={() => onOpenFolder(selectedInstance.id)}
-                  className="inline-flex h-12 items-center justify-center gap-2 rounded-[12px] border border-white/[0.16] bg-white/[0.08] backdrop-blur-md px-3.5 text-[12px] font-medium text-zinc-200 hover:bg-white/[0.16] hover:border-white/30 hover:text-white transition-colors cursor-pointer"
+                  className="bento-btn-ghost inline-flex h-12 items-center justify-center gap-2 px-3.5 text-[12px] font-medium cursor-pointer"
                   aria-label="Open folder"
                   title="Open Folder"
                 >
@@ -299,7 +300,7 @@ export function HomeView({
                 <button
                   type="button"
                   onClick={() => onNavigate('console')}
-                  className="inline-flex h-12 items-center justify-center gap-2 rounded-[12px] border border-white/[0.16] bg-white/[0.08] backdrop-blur-md px-3.5 text-[12px] font-medium text-zinc-200 hover:bg-white/[0.16] hover:border-white/30 hover:text-white transition-colors cursor-pointer"
+                  className="bento-btn-ghost inline-flex h-12 items-center justify-center gap-2 px-3.5 text-[12px] font-medium cursor-pointer"
                   aria-label="Open console"
                   title="Open Console"
                 >
@@ -310,7 +311,7 @@ export function HomeView({
                 <button
                   type="button"
                   onClick={() => onEditInstance(selectedInstance)}
-                  className="inline-flex h-12 items-center justify-center gap-2 rounded-[12px] border border-white/[0.16] bg-white/[0.08] backdrop-blur-md px-3.5 text-[12px] font-medium text-zinc-200 hover:bg-white/[0.16] hover:border-white/30 hover:text-white transition-colors cursor-pointer"
+                  className="bento-btn-ghost inline-flex h-12 items-center justify-center gap-2 px-3.5 text-[12px] font-medium cursor-pointer"
                   aria-label="Instance settings"
                   title="Instance Settings"
                 >
@@ -347,7 +348,7 @@ export function HomeView({
                 <button
                   type="button"
                   onClick={onNewInstance}
-                  className="inline-flex h-12 items-center justify-center gap-2 rounded-[12px] border border-white/[0.16] bg-white/[0.08] backdrop-blur-md px-5 text-[13px] font-semibold text-zinc-100 hover:bg-white/[0.16] hover:border-white/30 transition-colors cursor-pointer"
+                  className="bento-btn-ghost inline-flex h-12 items-center justify-center gap-2 px-5 text-[13px] font-semibold cursor-pointer"
                 >
                   <Plus className="h-4 w-4" strokeWidth={2.2} />
                   New Profile
@@ -368,7 +369,7 @@ export function HomeView({
                   key={inst.id}
                   type="button"
                   onClick={() => onSelectInstance(inst.id)}
-                  className="group flex h-[62px] w-[196px] shrink-0 flex-col justify-center rounded-[12px] border border-white/[0.12] bg-black/45 backdrop-blur-md px-3.5 text-left transition-all duration-150 hover:border-white/35 hover:bg-black/60 cursor-pointer"
+                  className="look-card group flex h-[62px] w-[196px] shrink-0 flex-col justify-center px-3.5 text-left transition-all duration-150 cursor-pointer"
                   aria-label={`Select profile ${inst.name}`}
                 >
                   <div className="flex items-center justify-between gap-2">
@@ -393,7 +394,7 @@ export function HomeView({
               id="open-profiles-grid-btn"
               type="button"
               onClick={() => onNavigate('instances')}
-              className="flex h-[62px] shrink-0 items-center justify-center gap-2 rounded-[12px] border border-white/[0.12] bg-white/[0.06] backdrop-blur-md px-4 text-[12px] font-medium text-zinc-300 hover:bg-white/[0.14] hover:border-white/35 hover:text-white transition-all cursor-pointer"
+              className="bento-btn-ghost flex h-[62px] shrink-0 items-center justify-center gap-2 px-4 text-[12px] font-medium cursor-pointer"
               aria-label="Open all profiles"
               title="All profiles"
             >

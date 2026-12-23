@@ -1,7 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { AlertCircle, Download, Loader2, Play, X } from 'lucide-react';
-import { getVersionBanner } from '../lib/versionBanners';
-import { VersionBanner } from '../components/VersionBanner';
+import { getSurfaceToneStyle } from '../lib/looks';
 import type {
   Instance,
   LaunchState,
@@ -21,14 +20,6 @@ interface PacksViewProps {
   onPlayPack: (instanceId: string) => void;
 }
 
-const FALLBACK_BANNER_POOL = [
-  '/banners/1.21.jpg',
-  '/banners/1.20.jpg',
-  '/banners/1.19.jpg',
-  '/banners/1.8.jpg',
-  '/banners/26.jpg',
-];
-
 export function PacksView({
   packs,
   instances,
@@ -44,23 +35,6 @@ export function PacksView({
 
   const isLaunchBusy =
     launchState.state === 'Downloading' || launchState.state === 'Running';
-
-  // Ensure every pack card uses a distinct artwork banner when unused banners exist in /banners/
-  const packBanners = useMemo(() => {
-    const used = new Set<string>();
-    const map: Record<string, { src: string; fallbackSrc: string }> = {};
-    for (const pack of packs) {
-      const base = getVersionBanner(pack.mcVersion);
-      let chosen = base.src;
-      if (used.has(chosen)) {
-        const unused = FALLBACK_BANNER_POOL.find((candidate) => !used.has(candidate));
-        if (unused) chosen = unused;
-      }
-      used.add(chosen);
-      map[pack.id] = { src: chosen, fallbackSrc: base.fallbackSrc };
-    }
-    return map;
-  }, [packs]);
 
   return (
     <div className="flex h-full w-full flex-col gap-3 overflow-hidden select-none">
@@ -100,7 +74,7 @@ export function PacksView({
         </button>
       </div>
 
-      {/* Borderless 2x2 Atmospheric Artwork Cards */}
+      {/* 2x2 Procedural Gradient Surface Cards */}
       <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-2 md:grid-rows-2 gap-3.5 overflow-y-auto md:overflow-hidden">
         {packs.map((pack) => {
           const installedInst = instances.find((i) => i.signaturePackId === pack.id) ?? null;
@@ -108,47 +82,45 @@ export function PacksView({
           const progress = packProgress[pack.id];
           const pct = progress && !progress.done ? progress.percent : 0;
           const activeModCount = pack.mods.filter((m) => m.required || includeOptional).length;
-          const banner = packBanners[pack.id] ?? getVersionBanner(pack.mcVersion);
+          const toneStyle = getSurfaceToneStyle(`${pack.id}-${pack.mcVersion}`);
 
           return (
             <article
               key={pack.id}
               id={`pack-card-${pack.id}`}
-              className={`group relative flex min-h-[220px] md:min-h-0 flex-col justify-between overflow-hidden rounded-[18px] bg-[#08080a] p-5 transition-all duration-200 ${
-                installedInst
-                  ? 'ring-1 ring-white/25 shadow-[0_14px_40px_rgba(0,0,0,0.65)]'
-                  : 'shadow-[0_12px_36px_rgba(0,0,0,0.55)] hover:shadow-[0_16px_44px_rgba(0,0,0,0.75)]'
+              style={toneStyle}
+              className={`look-card look-version-mesh group relative flex min-h-[220px] md:min-h-0 flex-col justify-between overflow-hidden p-5 transition-all duration-200 ${
+                installedInst ? 'look-card-selected' : ''
               }`}
             >
-              {/* Full-bleed background artwork */}
-              <VersionBanner
-                src={banner.src}
-                fallbackSrc={banner.fallbackSrc}
-                scrim="none"
-                className="pointer-events-none absolute inset-0"
-                imgClassName="transition-transform duration-500 group-hover:scale-105"
-              />
+              {/* Subtle typographic version watermark */}
+              <span
+                aria-hidden="true"
+                className="pointer-events-none select-none absolute right-5 top-4 text-[76px] font-extrabold leading-none tracking-tighter text-white/[0.04] tabular-nums transition-transform duration-300 group-hover:scale-105"
+              >
+                {pack.mcVersion}
+              </span>
 
-              {/* Smooth bottom & edge gradient scrim */}
+              {/* Smooth bottom gradient scrim */}
               <div
                 aria-hidden="true"
                 className="pointer-events-none absolute inset-0"
                 style={{
                   background:
-                    'linear-gradient(180deg, rgba(5,5,5,0.16) 0%, rgba(5,5,5,0.22) 34%, rgba(5,5,5,0.78) 68%, rgba(5,5,5,0.95) 100%)',
+                    'linear-gradient(180deg, rgba(5,5,5,0.06) 0%, rgba(5,5,5,0.14) 38%, rgba(5,5,5,0.58) 76%, rgba(5,5,5,0.78) 100%)',
                 }}
               />
 
               {/* Top Tag + Mod Count */}
               <div className="relative z-10 flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-black/40 backdrop-blur-md px-2.5 py-0.5 text-[10px] font-medium tracking-[0.04em] text-zinc-200">
+                <span className="look-pill inline-flex items-center gap-1.5 px-2.5 py-0.5 text-[10px] font-medium tracking-[0.04em] text-zinc-200">
                   {installedInst && (
                     <span className="h-1.5 w-1.5 rounded-full bg-[#34d399]" />
                   )}
                   {pack.tag}
                 </span>
 
-                <span className="rounded-full bg-black/35 backdrop-blur-md px-2 py-0.5 text-[10px] font-medium text-zinc-300/90 tabular-nums">
+                <span className="look-pill px-2 py-0.5 text-[10px] font-medium text-zinc-300/90 tabular-nums">
                   {activeModCount}/{pack.mods.length} mods
                 </span>
               </div>

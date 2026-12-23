@@ -13,8 +13,10 @@ import {
   Download,
   CornerDownLeft,
   FolderOpen,
+  Palette,
   Sparkles,
 } from 'lucide-react';
+import { LAUNCHER_LOOKS, type LauncherLookId } from '../lib/looks';
 import type { Instance, LaunchState, NavTab, SignaturePack } from '../types/launcher';
 
 interface CommandPaletteProps {
@@ -33,15 +35,18 @@ interface CommandPaletteProps {
   onNewInstance: () => void;
   onOpenMsLogin: () => void;
   onInstallPack: (pack: SignaturePack) => void;
+  launcherLook: LauncherLookId;
+  onSelectLauncherLook: (id: LauncherLookId) => void;
   tqqEnabled: boolean;
   onToggleTqqMode: () => void;
 }
 
 interface PaletteItem {
   id: string;
-  group: 'ACTIONS' | 'NAV' | 'PROFILES' | 'PACKS';
+  group: 'ACTIONS' | 'LOOK' | 'NAV' | 'PROFILES' | 'PACKS';
   label: string;
   meta: string;
+  keywords?: string;
   icon: typeof Play;
   run: () => void;
 }
@@ -72,6 +77,8 @@ export function CommandPalette({
   onNewInstance,
   onOpenMsLogin,
   onInstallPack,
+  launcherLook,
+  onSelectLauncherLook,
   tqqEnabled,
   onToggleTqqMode,
 }: CommandPaletteProps) {
@@ -187,6 +194,24 @@ export function CommandPalette({
       }
     );
 
+    for (const look of LAUNCHER_LOOKS) {
+      const isCurrent = launcherLook === look.id;
+      list.push({
+        id: `look-${look.id}`,
+        group: 'LOOK',
+        label: look.name.toUpperCase(),
+        meta: isCurrent ? 'ACTIVE · LOOK' : 'LOOK',
+        keywords: `look theme appearance ${look.id} ${look.name} ${look.description}`,
+        icon: Palette,
+        run: () => {
+          if (!isCurrent) {
+            onSelectLauncherLook(look.id);
+          }
+          onClose();
+        },
+      });
+    }
+
     for (const nav of NAV_ENTRIES) {
       list.push({
         id: `nav-${nav.id}`,
@@ -260,6 +285,12 @@ export function CommandPalette({
     }
 
     const q = query.trim().toLowerCase();
+    const matchesQuery = (item: PaletteItem) =>
+      item.label.toLowerCase().includes(q) ||
+      item.meta.toLowerCase().includes(q) ||
+      item.group.toLowerCase().includes(q) ||
+      Boolean(item.keywords && item.keywords.toLowerCase().includes(q));
+
     const isTqqTrigger =
       q === 'qq' ||
       q.includes('quintuplet') ||
@@ -279,26 +310,17 @@ export function CommandPalette({
             onClose();
           },
         },
-        ...list.filter(
-          (item) =>
-            item.label.toLowerCase().includes(q) ||
-            item.meta.toLowerCase().includes(q) ||
-            item.group.toLowerCase().includes(q)
-        ),
+        ...list.filter(matchesQuery),
       ];
     }
 
     if (!q) return list;
-    return list.filter(
-      (item) =>
-        item.label.toLowerCase().includes(q) ||
-        item.meta.toLowerCase().includes(q) ||
-        item.group.toLowerCase().includes(q)
-    );
+    return list.filter(matchesQuery);
   }, [
     activeTab,
     instances,
     launchState.state,
+    launcherLook,
     onClose,
     onInstallPack,
     onKillInstance,
@@ -307,6 +329,7 @@ export function CommandPalette({
     onOpenFolder,
     onOpenMsLogin,
     onSelectInstance,
+    onSelectLauncherLook,
     onSelectTab,
     onToggleTqqMode,
     packs,
