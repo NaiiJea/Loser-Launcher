@@ -16,6 +16,7 @@ import { MicrosoftMark } from '../components/MicrosoftLoginModal';
 import { TQQ_ACCENTS, type TqqAccentId } from '../App';
 import type {
   Account,
+  DiscordRpcMode,
   DiscordRpcStatus,
   JavaInstallation,
   LauncherSettings,
@@ -36,6 +37,12 @@ interface SettingsViewProps {
   onToggleTqqMode: () => void;
   onSelectTqqAccent: (id: TqqAccentId) => void;
 }
+
+const RPC_MODES: Array<{ id: DiscordRpcMode; label: string }> = [
+  { id: 'off', label: 'Off' },
+  { id: 'minimal', label: 'Minimal' },
+  { id: 'detailed', label: 'Detailed' },
+];
 
 const TEMURIN_MAJORS = [8, 17, 21, 25];
 
@@ -101,11 +108,16 @@ export function SettingsView({
 
   useEffect(() => {
     setDraft((prev) =>
-      prev.discordRpcEnabled === settings.discordRpcEnabled
+      prev.discordRpcEnabled === settings.discordRpcEnabled &&
+      prev.discordRpcMode === settings.discordRpcMode
         ? prev
-        : { ...prev, discordRpcEnabled: settings.discordRpcEnabled }
+        : {
+            ...prev,
+            discordRpcEnabled: settings.discordRpcEnabled,
+            discordRpcMode: settings.discordRpcMode,
+          }
     );
-  }, [settings.discordRpcEnabled]);
+  }, [settings.discordRpcEnabled, settings.discordRpcMode]);
 
   useEffect(() => {
     onRefreshDiscordRpcStatus();
@@ -114,9 +126,14 @@ export function SettingsView({
   useEffect(() => {
     if (!discordRpcStatus) return;
     setDraft((prev) =>
-      prev.discordRpcEnabled === discordRpcStatus.enabled
+      prev.discordRpcEnabled === discordRpcStatus.enabled &&
+      prev.discordRpcMode === discordRpcStatus.mode
         ? prev
-        : { ...prev, discordRpcEnabled: discordRpcStatus.enabled }
+        : {
+            ...prev,
+            discordRpcEnabled: discordRpcStatus.enabled,
+            discordRpcMode: discordRpcStatus.mode,
+          }
     );
   }, [discordRpcStatus]);
 
@@ -218,7 +235,10 @@ export function SettingsView({
   };
 
   const activeAccount = accounts.find((a) => a.isActive) ?? null;
-  const rpcEnabled = discordRpcStatus ? discordRpcStatus.enabled : draft.discordRpcEnabled;
+  const rpcMode: DiscordRpcMode = discordRpcStatus
+    ? discordRpcStatus.mode
+    : draft.discordRpcMode ?? (draft.discordRpcEnabled ? 'detailed' : 'off');
+  const rpcEnabled = rpcMode !== 'off';
 
   return (
     <div className="flex h-full w-full flex-col gap-3 overflow-hidden">
@@ -561,14 +581,17 @@ export function SettingsView({
                   />
                   <span className="truncate">
                     {!rpcEnabled
-                      ? 'Disabled'
+                      ? 'Off'
                       : discordRpcStatus?.connected
                         ? `Connected · ${discordRpcStatus.presence}`
                         : discordRpcStatus?.presence &&
-                            discordRpcStatus.presence !== 'Disabled'
+                            discordRpcStatus.presence !== 'Off'
                           ? `Waiting for Discord · ${discordRpcStatus.presence}`
                           : 'Waiting for Discord (local IPC)'}
                   </span>
+                </div>
+                <div className="mt-0.5 text-[10px] text-zinc-500/80">
+                  Server IPs are never shared
                 </div>
                 {rpcEnabled && !discordRpcStatus?.connected && discordRpcStatus?.lastError && (
                   <div
@@ -579,41 +602,65 @@ export function SettingsView({
                   </div>
                 )}
               </div>
-              <button
-                id="settings-discord-rpc-toggle"
-                type="button"
-                role="switch"
-                disabled={rpcUpdating}
-                aria-checked={rpcEnabled}
-                onClick={async () => {
-                  const next = !rpcEnabled;
-                  setRpcUpdating(true);
-                  setDraft((d) => ({ ...d, discordRpcEnabled: next }));
-                  try {
-                    const updated = await api.setDiscordRpcEnabled(next);
-                    onDiscordRpcStatusChange(updated);
-                    setDraft((d) => ({ ...d, discordRpcEnabled: updated.enabled }));
-                    onNotify(updated.enabled ? 'Discord RPC enabled' : 'Discord RPC disabled');
-                  } catch (err) {
-                    setDraft((d) => ({ ...d, discordRpcEnabled: !next }));
-                    onNotify(
-                      formatError(err, 'Failed to update Discord RPC'),
-                      'error'
-                    );
-                  } finally {
-                    setRpcUpdating(false);
-                  }
-                }}
-                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:opacity-60 cursor-pointer ${
-                  rpcEnabled ? 'bg-[#34d399]' : 'bg-white/[0.12]'
-                }`}
+              <div
+                id="settings-discord-rpc-mode"
+                role="radiogroup"
+                aria-label="Discord Rich Presence privacy mode"
+                className="bento-inner flex shrink-0 items-center gap-0.5 p-0.5"
               >
-                <span
-                  className={`inline-block h-4 w-4 rounded-full bg-white shadow transition-transform ${
-                    rpcEnabled ? 'translate-x-6' : 'translate-x-1'
-                  }`}
-                />
-              </button>
+                {RPC_MODES.map((option) => {
+                  const active = rpcMode === option.id;
+                  return (
+                    <button
+                      key={option.id}
+                      id={`settings-discord-rpc-${option.id}`}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      disabled={rpcUpdating}
+                      onClick={async () => {
+                        if (option.id === rpcMode) return;
+                        const prevMode = rpcMode;
+                        setRpcUpdating(true);
+                        setDraft((d) => ({
+                          ...d,
+                          discordRpcMode: option.id,
+                          discordRpcEnabled: option.id !== 'off',
+                        }));
+                        try {
+                          const updated = await api.setDiscordRpcMode(option.id);
+                          onDiscordRpcStatusChange(updated);
+                          setDraft((d) => ({
+                            ...d,
+                            discordRpcMode: updated.mode,
+                            discordRpcEnabled: updated.enabled,
+                          }));
+                          onNotify(`Discord RPC: ${option.label}`);
+                        } catch (err) {
+                          setDraft((d) => ({
+                            ...d,
+                            discordRpcMode: prevMode,
+                            discordRpcEnabled: prevMode !== 'off',
+                          }));
+                          onNotify(
+                            formatError(err, 'Failed to update Discord RPC'),
+                            'error'
+                          );
+                        } finally {
+                          setRpcUpdating(false);
+                        }
+                      }}
+                      className={`rounded-[7px] px-2.5 py-1 text-[10.5px] font-semibold transition-colors disabled:opacity-60 cursor-pointer ${
+                        active
+                          ? 'bg-white/[0.14] text-white'
+                          : 'text-zinc-400 hover:text-zinc-200'
+                      }`}
+                    >
+                      {option.label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             {tqqEnabled && (

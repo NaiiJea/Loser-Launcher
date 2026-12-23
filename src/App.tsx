@@ -115,6 +115,8 @@ function readStoredTqqAccent(): TqqAccentId {
   return 'ichika';
 }
 
+const PERFORMANCE_PRESET_MODS = ['sodium', 'lithium', 'ferrite-core'] as const;
+
 function pickMostRecentlyPlayed(list: Instance[]): Instance | null {
   if (list.length === 0) return null;
   let latest: Instance | null = null;
@@ -127,7 +129,18 @@ function pickMostRecentlyPlayed(list: Instance[]): Instance | null {
       latest = inst;
     }
   }
-  return latest ?? list[0] ?? null;
+  if (latest) return latest;
+
+  let newest: Instance | null = null;
+  let newestTs = -Infinity;
+  for (const inst of list) {
+    const ts = Date.parse(inst.createdAt);
+    if (!Number.isNaN(ts) && ts > newestTs) {
+      newestTs = ts;
+      newest = inst;
+    }
+  }
+  return newest ?? list[0] ?? null;
 }
 
 export function App() {
@@ -155,6 +168,7 @@ export function App() {
   const [msModalOpen, setMsModalOpen] = useState(false);
   const [msError, setMsError] = useState<string | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [quickStarting, setQuickStarting] = useState(false);
   const [tqqEnabled, setTqqEnabled] = useState<boolean>(readStoredTqqEnabled);
   const [tqqAccent, setTqqAccent] = useState<TqqAccentId>(readStoredTqqAccent);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -267,9 +281,9 @@ export function App() {
         if (!active) return;
         setDiscordRpcStatus(status);
         setSettings((prev) =>
-          prev.discordRpcEnabled === status.enabled
+          prev.discordRpcEnabled === status.enabled && prev.discordRpcMode === status.mode
             ? prev
-            : { ...prev, discordRpcEnabled: status.enabled }
+            : { ...prev, discordRpcEnabled: status.enabled, discordRpcMode: status.mode }
         );
       })
       .then((u) => (active ? unsubs.push(u) : u()))
@@ -361,7 +375,7 @@ export function App() {
   }, [refreshInstances, refreshAccounts, notify]);
 
   const selectedInstance = useMemo(
-    () => instances.find((i) => i.id === selectedId) ?? instances[0] ?? null,
+    () => instances.find((i) => i.id === selectedId) ?? pickMostRecentlyPlayed(instances),
     [instances, selectedId]
   );
 
@@ -425,9 +439,28 @@ export function App() {
     }
   };
 
+  const queuePerformancePresetMods = useCallback(
+    async (instance: Instance) => {
+      const results = await Promise.allSettled(
+        PERFORMANCE_PRESET_MODS.map((slug) => api.installModrinthMod(instance.id, slug))
+      );
+      await refreshInstances().catch(() => {});
+      const installedCount = results.filter((r) => r.status === 'fulfilled').length;
+      if (installedCount === PERFORMANCE_PRESET_MODS.length) {
+        notify(`Performance preset ready (${installedCount} mods)`);
+      } else if (installedCount > 0) {
+        notify(`Installed ${installedCount}/${PERFORMANCE_PRESET_MODS.length} performance mods`);
+      } else {
+        notify('Performance mods skipped (offline or unavailable)', 'error');
+      }
+    },
+    [notify, refreshInstances]
+  );
+
   const handleSaveInstance = async (
     payload: CreateInstanceRequest | UpdateInstanceRequest,
-    isEdit: boolean
+    isEdit: boolean,
+    options?: { installPerformancePreset?: boolean }
   ) => {
     if (isEdit) {
       const updated = await api.updateInstance(payload as UpdateInstanceRequest);
@@ -439,6 +472,36 @@ export function App() {
       await refreshInstances();
       setSelectedId(created.id);
       notify(`CREATED ${created.name}`);
+      if (options?.installPerformancePreset && created.loader === 'Fabric') {
+        notify(`Queueing performance mods for ${created.name}…`);
+        void queuePerformancePresetMods(created);
+      }
+    }
+  };
+
+  const handleQuickPlayDefault = async () => {
+    if (quickStarting) return;
+    setQuickStarting(true);
+    try {
+      const created = await api.createInstance({
+        name: 'Daily 1.21.4',
+        mcVersion: '1.21.4',
+        loader: 'Fabric',
+        loaderVersion: null,
+        ramMinMb: settings.defaultRamMinMb,
+        ramMaxMb: settings.defaultRamMaxMb,
+        jvmArgs: settings.defaultJvmArgs,
+        width: 1280,
+        height: 720,
+      });
+      setSelectedId(created.id);
+      await refreshInstances();
+      await queuePerformancePresetMods(created);
+      await handleLaunch(created.id);
+    } catch (err) {
+      notify(formatError(err, 'QUICK START FAILED'), 'error');
+    } finally {
+      setQuickStarting(false);
     }
   };
 
@@ -528,6 +591,8 @@ export function App() {
               setEditingInstance(null);
               setModalOpen(true);
             }}
+            onQuickPlayDefault={handleQuickPlayDefault}
+            quickStarting={quickStarting}
             onEditInstance={(inst) => {
               setEditingInstance(inst);
               setModalOpen(true);
@@ -611,9 +676,14 @@ export function App() {
               onDiscordRpcStatusChange={(status) => {
                 setDiscordRpcStatus(status);
                 setSettings((prev) =>
-                  prev.discordRpcEnabled === status.enabled
+                  prev.discordRpcEnabled === status.enabled &&
+                  prev.discordRpcMode === status.mode
                     ? prev
-                    : { ...prev, discordRpcEnabled: status.enabled }
+                    : {
+                        ...prev,
+                        discordRpcEnabled: status.enabled,
+                        discordRpcMode: status.mode,
+                      }
                 );
               }}
               onRefreshDiscordRpcStatus={refreshDiscordRpcStatus}

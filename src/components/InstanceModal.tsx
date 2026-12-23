@@ -21,7 +21,8 @@ interface InstanceModalProps {
   onClose: () => void;
   onSave: (
     payload: CreateInstanceRequest | UpdateInstanceRequest,
-    isEdit: boolean
+    isEdit: boolean,
+    options?: { installPerformancePreset?: boolean }
   ) => Promise<void>;
 }
 
@@ -63,6 +64,14 @@ function formatDiskBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
+function supportsPerformancePreset(mcVersion: string): boolean {
+  const parts = mcVersion.split('.').map((n) => Number.parseInt(n, 10));
+  const major = parts[0] ?? 0;
+  const minor = parts[1] ?? 0;
+  if (major >= 26) return true;
+  return major === 1 && minor >= 16;
+}
+
 function expectedJavaForInstance(
   mcVersion: string,
   loader: ModLoaderKind,
@@ -96,6 +105,7 @@ export function InstanceModal({
   const [height, setHeight] = useState('');
   const [javaPathOverride, setJavaPathOverride] = useState<string | null>(null);
   const [quickConnectServer, setQuickConnectServer] = useState('');
+  const [performancePreset, setPerformancePreset] = useState(true);
   const [javaList, setJavaList] = useState<JavaInstallation[]>([]);
 
   const [versions, setVersions] = useState<MinecraftVersionInfo[]>([]);
@@ -139,6 +149,7 @@ export function InstanceModal({
       setHeight('720');
       setJavaPathOverride(null);
       setQuickConnectServer('');
+      setPerformancePreset(true);
     }
     setVersionQuery('');
     setDiskUsage(null);
@@ -247,8 +258,14 @@ export function InstanceModal({
     setLoader(next);
     if (next === 'Vanilla') {
       setLoaderVersion('');
+      setPerformancePreset(false);
+    } else if (next === 'Ornithe') {
+      setPerformancePreset(false);
     }
   };
+
+  const presetSupported = supportsPerformancePreset(mcVersion);
+  const presetActive = !editing && performancePreset && loader === 'Fabric' && presetSupported;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -279,7 +296,7 @@ export function InstanceModal({
         quickConnectServer: quickConnectServer.trim() || null,
       };
       if (editing) await onSave({ id: editing.id, ...common }, true);
-      else await onSave(common, false);
+      else await onSave(common, false, { installPerformancePreset: presetActive });
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -375,6 +392,44 @@ export function InstanceModal({
               ))}
             </div>
           </div>
+
+          {!editing && (
+            <div className="bento-inner flex items-center justify-between gap-3 px-3 py-2.5">
+              <div className="min-w-0">
+                <div className="text-[11.5px] font-semibold text-zinc-100">
+                  Recommended Performance
+                </div>
+                <div className="mt-0.5 text-[10.5px] text-zinc-400">
+                  {presetSupported
+                    ? 'Fabric · Sodium, Lithium, FerriteCore'
+                    : 'Available for Minecraft 1.16+ (Fabric)'}
+                </div>
+              </div>
+              <button
+                id="instance-performance-preset-toggle"
+                type="button"
+                role="switch"
+                aria-checked={presetActive}
+                disabled={!presetSupported}
+                onClick={() => {
+                  const next = !performancePreset;
+                  setPerformancePreset(next);
+                  if (next && loader !== 'Fabric') {
+                    setLoader('Fabric');
+                  }
+                }}
+                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors disabled:opacity-40 cursor-pointer ${
+                  presetActive ? 'bg-[#34d399]' : 'bg-white/[0.12]'
+                }`}
+              >
+                <span
+                  className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow transition-transform ${
+                    presetActive ? 'translate-x-[18px]' : 'translate-x-[3px]'
+                  }`}
+                />
+              </button>
+            </div>
+          )}
 
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">

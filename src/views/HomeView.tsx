@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   FolderOpen,
   LayoutGrid,
+  Loader2,
   Play,
   Plus,
   Server,
@@ -25,6 +26,8 @@ interface HomeViewProps {
   selectedInstance: Instance | null;
   onSelectInstance: (id: string) => void;
   onNewInstance: () => void;
+  onQuickPlayDefault?: () => void;
+  quickStarting?: boolean;
   onEditInstance: (inst: Instance) => void;
   onLaunch: (id: string) => void;
   onKill: () => void;
@@ -55,6 +58,8 @@ export function HomeView({
   selectedInstance,
   onSelectInstance,
   onNewInstance,
+  onQuickPlayDefault,
+  quickStarting = false,
   onEditInstance,
   onLaunch,
   onKill,
@@ -294,15 +299,31 @@ export function HomeView({
                 No Profile
               </h1>
               <p className="mt-3 text-[14px] font-medium text-zinc-300/85">
-                Create a new profile to get started.
+                Starts a ready-to-play Fabric 1.21.4 profile with performance mods.
               </p>
-              <div className="mt-7 flex items-center gap-2.5">
+              <div className="mt-7 flex flex-wrap items-center gap-2.5">
+                {onQuickPlayDefault && (
+                  <button
+                    id="play-instance-btn"
+                    type="button"
+                    disabled={quickStarting}
+                    onClick={onQuickPlayDefault}
+                    className="bento-btn-accent inline-flex h-12 items-center justify-center gap-2.5 rounded-[12px] px-8 text-[14px] font-bold tracking-[0.04em] disabled:opacity-55 cursor-pointer"
+                  >
+                    {quickStarting ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Play className="h-4 w-4 fill-current" />
+                    )}
+                    {quickStarting ? 'Preparing…' : 'Play 1.21.4'}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={onNewInstance}
-                  className="bento-btn-accent inline-flex h-12 items-center justify-center gap-2 rounded-[12px] px-7 text-[14px] font-bold tracking-[0.04em] cursor-pointer"
+                  className="inline-flex h-12 items-center justify-center gap-2 rounded-[12px] border border-white/[0.16] bg-white/[0.08] backdrop-blur-md px-5 text-[13px] font-semibold text-zinc-100 hover:bg-white/[0.16] hover:border-white/30 transition-colors cursor-pointer"
                 >
-                  <Plus className="h-4 w-4" strokeWidth={2.4} />
+                  <Plus className="h-4 w-4" strokeWidth={2.2} />
                   New Profile
                 </button>
               </div>
