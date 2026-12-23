@@ -244,7 +244,12 @@ export function CommandPalette({
           run: () => {
             onClose();
             if (installed) {
-              onLaunchInstance(installed.id);
+              onSelectInstance(installed.id);
+              if (launchState.state !== 'Running' && launchState.state !== 'Downloading') {
+                onLaunchInstance(installed.id);
+              } else {
+                onSelectTab('home');
+              }
             } else {
               onSelectTab('packs');
               onInstallPack(pack);
@@ -314,6 +319,9 @@ export function CommandPalette({
     setActiveIndex(0);
   }, [query]);
 
+  const safeActiveIndex =
+    items.length === 0 ? 0 : Math.min(activeIndex, items.length - 1);
+
   useEffect(() => {
     if (!open) return undefined;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -328,14 +336,14 @@ export function CommandPalette({
         setActiveIndex((idx) =>
           items.length === 0 ? 0 : (idx - 1 + items.length) % items.length
         );
-      } else if (e.key === 'Enter' && items[activeIndex]) {
+      } else if (e.key === 'Enter' && items[safeActiveIndex]) {
         e.preventDefault();
-        items[activeIndex].run();
+        items[safeActiveIndex].run();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, items, activeIndex, onClose]);
+  }, [open, items, safeActiveIndex, onClose]);
 
   if (!open) return null;
 
@@ -377,7 +385,7 @@ export function CommandPalette({
           ) : (
             items.map((item, idx) => {
               const Icon = item.icon;
-              const selected = idx === activeIndex;
+              const selected = idx === safeActiveIndex;
               return (
                 <button
                   key={item.id}

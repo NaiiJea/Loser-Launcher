@@ -245,7 +245,7 @@ export function HomeView({
                   <button
                     id="play-instance-btn"
                     type="button"
-                    disabled={isBusy}
+                    disabled={isBusy || quickStarting}
                     onClick={() => onLaunch(selectedInstance.id)}
                     title={
                       selectedInstance.quickConnectServer
@@ -254,8 +254,12 @@ export function HomeView({
                     }
                     className="bento-btn-accent inline-flex h-12 items-center justify-center gap-2.5 rounded-[12px] px-9 text-[14px] font-bold tracking-[0.04em] disabled:opacity-45 cursor-pointer"
                   >
-                    <Play className="h-4 w-4 fill-current" />
-                    Play
+                    {quickStarting ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Play className="h-4 w-4 fill-current" />
+                    )}
+                    {quickStarting ? 'Preparing…' : 'Play'}
                   </button>
                 )}
 

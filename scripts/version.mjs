@@ -10,6 +10,7 @@ const PACKAGE_NAME = 'loser-launcher';
 const FILES = {
   packageJson: path.join(ROOT, 'package.json'),
   packageLock: path.join(ROOT, 'package-lock.json'),
+  releasePleaseManifest: path.join(ROOT, '.release-please-manifest.json'),
   tauriConf: path.join(ROOT, 'src-tauri', 'tauri.conf.json'),
   cargoToml: path.join(ROOT, 'src-tauri', 'Cargo.toml'),
   cargoLock: path.join(ROOT, 'src-tauri', 'Cargo.lock'),
@@ -99,7 +100,7 @@ function readAllVersions() {
   const cargoToml = fs.readFileSync(FILES.cargoToml, 'utf8');
   const cargoLock = fs.readFileSync(FILES.cargoLock, 'utf8');
 
-  return [
+  const entries = [
     { label: 'package.json', version: pkg.version ?? null },
     { label: 'package-lock.json', version: lock.version ?? null },
     { label: 'package-lock.json (packages[""])', version: lock.packages?.['']?.version ?? null },
@@ -107,6 +108,16 @@ function readAllVersions() {
     { label: 'src-tauri/Cargo.toml ([package])', version: getCargoTomlVersion(cargoToml) },
     { label: `src-tauri/Cargo.lock (${PACKAGE_NAME})`, version: getCargoLockVersion(cargoLock) },
   ];
+
+  if (fs.existsSync(FILES.releasePleaseManifest)) {
+    const rp = readJson(FILES.releasePleaseManifest);
+    entries.push({
+      label: '.release-please-manifest.json (".")',
+      version: rp['.'] ?? null,
+    });
+  }
+
+  return entries;
 }
 
 function assertInSync(expectedTag = null) {
@@ -321,6 +332,14 @@ function runBump(args) {
     'src-tauri/Cargo.toml',
     'src-tauri/Cargo.lock',
   ];
+
+  if (fs.existsSync(FILES.releasePleaseManifest)) {
+    const rp = readJson(FILES.releasePleaseManifest);
+    rp['.'] = next;
+    writeJson(FILES.releasePleaseManifest, rp);
+    touched.push('.release-please-manifest.json');
+  }
+
   if (updatedTauriTs) touched.push('src/lib/tauri.ts');
   if (updatedChangelog) touched.push('CHANGELOG.md');
 

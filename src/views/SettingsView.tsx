@@ -432,7 +432,7 @@ export function SettingsView({
         </div>
 
         {/* Right Column: Java Runtimes + Launcher */}
-        <div className="flex min-h-0 flex-col gap-3">
+        <div className="flex min-h-0 flex-col gap-3 lg:overflow-y-auto">
           <BentoCard as="section" className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-hidden p-5">
             <div className="flex shrink-0 items-center justify-between">
               <h2 className="text-[13px] font-semibold tracking-tight text-zinc-200">

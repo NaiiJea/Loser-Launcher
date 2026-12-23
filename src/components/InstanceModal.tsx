@@ -269,6 +269,7 @@ export function InstanceModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving) return;
     if (!name.trim()) {
       setError('NAME REQUIRED');
       return;
