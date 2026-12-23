@@ -505,11 +505,16 @@ pub async fn launch_instance(
             )
             .await?;
 
-        state.discord_rpc.set_in_game(
-            inst.name.clone(),
-            inst.loader.as_str().to_string(),
-            inst.mc_version.clone(),
-        );
+        let current_state = state.process.get_state().await;
+        if current_state.state == LaunchStateKind::Running
+            && current_state.instance_id.as_deref() == Some(inst.id.as_str())
+        {
+            state.discord_rpc.set_in_game(
+                inst.name.clone(),
+                inst.loader.as_str().to_string(),
+                inst.mc_version.clone(),
+            );
+        }
 
         Ok(())
     }

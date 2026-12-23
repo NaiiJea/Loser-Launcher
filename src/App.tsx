@@ -173,6 +173,7 @@ export function App() {
   const [tqqAccent, setTqqAccent] = useState<TqqAccentId>(readStoredTqqAccent);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const toastTimersRef = useRef<number[]>([]);
+  const presetQueueInFlightRef = useRef<Set<string>>(new Set());
 
   const notify = useCallback((message: string, type: 'info' | 'error' = 'info') => {
     const id = Date.now() + Math.random();
@@ -441,17 +442,26 @@ export function App() {
 
   const queuePerformancePresetMods = useCallback(
     async (instance: Instance) => {
-      const results = await Promise.allSettled(
-        PERFORMANCE_PRESET_MODS.map((slug) => api.installModrinthMod(instance.id, slug))
-      );
-      await refreshInstances().catch(() => {});
-      const installedCount = results.filter((r) => r.status === 'fulfilled').length;
-      if (installedCount === PERFORMANCE_PRESET_MODS.length) {
-        notify(`Performance preset ready (${installedCount} mods)`);
-      } else if (installedCount > 0) {
-        notify(`Installed ${installedCount}/${PERFORMANCE_PRESET_MODS.length} performance mods`);
-      } else {
-        notify('Performance mods skipped (offline or unavailable)', 'error');
+      if (instance.loader !== 'Fabric' || presetQueueInFlightRef.current.has(instance.id)) {
+        return;
+      }
+      presetQueueInFlightRef.current.add(instance.id);
+      const uniqueSlugs = Array.from(new Set(PERFORMANCE_PRESET_MODS));
+      try {
+        const results = await Promise.allSettled(
+          uniqueSlugs.map((slug) => api.installModrinthMod(instance.id, slug))
+        );
+        await refreshInstances().catch(() => {});
+        const installedCount = results.filter((r) => r.status === 'fulfilled').length;
+        if (installedCount === uniqueSlugs.length) {
+          notify(`Performance preset ready (${installedCount} mods)`);
+        } else if (installedCount > 0) {
+          notify(`Installed ${installedCount}/${uniqueSlugs.length} performance mods`);
+        } else {
+          notify('Performance mods skipped (offline or unavailable)', 'error');
+        }
+      } finally {
+        presetQueueInFlightRef.current.delete(instance.id);
       }
     },
     [notify, refreshInstances]

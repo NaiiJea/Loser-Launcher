@@ -545,7 +545,7 @@ pub fn validate_launch_inputs(
 }
 
 /// Parse an optional quick-connect server address (`host`, `host:port`, or `[ipv6]:port`)
-/// into `(host, optional_port)` for Minecraft's `--server` and `--port` launch flags.
+/// into `(host, optional_port)` for Minecraft's quick-connect launch flags.
 pub fn parse_quick_connect_server(raw: &str) -> Option<(String, Option<u16>)> {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.chars().any(|c| c.is_whitespace() || c.is_control()) {
@@ -590,6 +590,63 @@ pub fn parse_quick_connect_server(raw: &str) -> Option<(String, Option<u16>)> {
     }
 
     Some((trimmed.to_string(), None))
+}
+
+/// Returns true when the Minecraft version uses `--quickPlayMultiplayer` (1.20+ / 23w14a+)
+/// instead of the legacy `--server` / `--port` launch arguments.
+pub fn supports_quick_play_multiplayer(mc_version: &str) -> bool {
+    let trimmed = mc_version.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+
+    // Handle snapshot format `<yy>w<ww><letter>` (e.g. `23w14a`, `24w14a`).
+    if let Some((yy_str, rest)) = trimmed.split_once('w') {
+        if yy_str.len() == 2 && yy_str.chars().all(|c| c.is_ascii_digit()) {
+            let ww_digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+            if let (Ok(yy), Ok(ww)) = (yy_str.parse::<u32>(), ww_digits.parse::<u32>()) {
+                return yy >= 24 || (yy == 23 && ww >= 14);
+            }
+        }
+    }
+
+    // Handle standard dot versions (`1.20`, `1.20.4`, `1.20-pre1`, `26.4.1`).
+    let mut parts = trimmed.split('.');
+    let major_digits: String = parts
+        .next()
+        .unwrap_or("")
+        .chars()
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
+    let minor_digits: String = parts
+        .next()
+        .unwrap_or("0")
+        .chars()
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
+
+    if major_digits.is_empty() {
+        return false;
+    }
+    let Ok(major) = major_digits.parse::<u32>() else {
+        return false;
+    };
+    let minor = minor_digits.parse::<u32>().unwrap_or(0);
+    major >= 2 || (major == 1 && minor >= 20)
+}
+
+fn format_quick_play_address(host: &str, port: Option<u16>) -> String {
+    if host.contains(':') {
+        match port {
+            Some(p) => format!("[{host}]:{p}"),
+            None => format!("[{host}]"),
+        }
+    } else {
+        match port {
+            Some(p) => format!("{host}:{p}"),
+            None => host.to_string(),
+        }
+    }
 }
 
 /// Pure testable function that builds the full JVM + Minecraft command-line argument vector
@@ -698,15 +755,23 @@ pub fn build_command_args(
         }
     }
 
-    // Optional quick-connect server (--server <host> [--port <port>])
+    // Optional quick-connect server (`--quickPlayMultiplayer` for 1.20+, `--server`/`--port` for legacy)
     if let Some(raw_server) = instance.quick_connect_server.as_deref() {
-        if !args.iter().any(|a| a == "--server") {
+        if !args
+            .iter()
+            .any(|a| a == "--server" || a == "--quickPlayMultiplayer")
+        {
             if let Some((host, port)) = parse_quick_connect_server(raw_server) {
-                args.push("--server".to_string());
-                args.push(host);
-                if let Some(port) = port {
-                    args.push("--port".to_string());
-                    args.push(port.to_string());
+                if supports_quick_play_multiplayer(&instance.mc_version) {
+                    args.push("--quickPlayMultiplayer".to_string());
+                    args.push(format_quick_play_address(&host, port));
+                } else {
+                    args.push("--server".to_string());
+                    args.push(host);
+                    if let Some(port) = port {
+                        args.push("--port".to_string());
+                        args.push(port.to_string());
+                    }
                 }
             }
         }
@@ -1433,40 +1498,106 @@ mod tests {
             Some(("play.example.com".into(), Some(25566)))
         );
         assert_eq!(
+            parse_quick_connect_server("[::1]"),
+            Some(("::1".into(), None))
+        );
+        assert_eq!(
             parse_quick_connect_server("[::1]:25570"),
             Some(("::1".into(), Some(25570)))
         );
+        assert_eq!(
+            parse_quick_connect_server("::1"),
+            Some(("::1".into(), None))
+        );
         assert_eq!(parse_quick_connect_server("   "), None);
         assert_eq!(parse_quick_connect_server("bad host"), None);
+        assert_eq!(parse_quick_connect_server(":25565"), None);
+        assert_eq!(parse_quick_connect_server("play.example.com:"), None);
+        assert_eq!(parse_quick_connect_server("[]:25565"), None);
+        assert_eq!(parse_quick_connect_server("[::1]extra"), None);
 
-        let mut inst = sample_instance("1.21.4");
-        inst.quick_connect_server = Some("play.example.com:25566".into());
-        let bundle = ResolvedLaunchBundle {
+        assert!(!supports_quick_play_multiplayer("1.8.9"));
+        assert!(!supports_quick_play_multiplayer("1.19.4"));
+        assert!(supports_quick_play_multiplayer("1.20"));
+        assert!(supports_quick_play_multiplayer("1.20.4"));
+        assert!(supports_quick_play_multiplayer("1.21.4"));
+        assert!(supports_quick_play_multiplayer("26.4.1"));
+        assert!(supports_quick_play_multiplayer("23w14a"));
+        assert!(!supports_quick_play_multiplayer("23w13a"));
+
+        let make_bundle = |ver: &str| ResolvedLaunchBundle {
             main_class: "net.minecraft.client.main.Main".into(),
-            version_id: "1.21.4".into(),
+            version_id: ver.into(),
             asset_index_id: "19".into(),
             assets_dir: PathBuf::from("/meta/assets"),
             natives_dir: PathBuf::from("/games/test/natives"),
-            classpath: vec![PathBuf::from("/versions/1.21.4.jar")],
+            classpath: vec![PathBuf::from(format!("/versions/{ver}.jar"))],
             java_major_version: 21,
             legacy_minecraft_args: None,
             modern_game_args: vec![],
             modern_jvm_args: vec![],
         };
-        let built = build_command_args(&inst, &bundle, &offline_session(), ";");
-        let server_idx = built.args.iter().position(|a| a == "--server").unwrap();
-        assert_eq!(built.args[server_idx + 1], "play.example.com");
-        assert_eq!(built.args[server_idx + 2], "--port");
-        assert_eq!(built.args[server_idx + 3], "25566");
 
-        inst.quick_connect_server = Some("mc.hypixel.net".into());
-        let built_no_port = build_command_args(&inst, &bundle, &offline_session(), ";");
-        let server_idx = built_no_port
-            .args
-            .iter()
-            .position(|a| a == "--server")
-            .unwrap();
-        assert_eq!(built_no_port.args[server_idx + 1], "mc.hypixel.net");
-        assert!(!built_no_port.args.iter().any(|a| a == "--port"));
+        // Legacy (< 1.20) emits --server / --port
+        for legacy_ver in ["1.8.9", "1.19.4"] {
+            let mut inst = sample_instance(legacy_ver);
+            inst.quick_connect_server = Some("play.example.com:25566".into());
+            let built = build_command_args(&inst, &make_bundle(legacy_ver), &offline_session(), ";");
+            let server_idx = built.args.iter().position(|a| a == "--server").unwrap();
+            assert_eq!(built.args[server_idx + 1], "play.example.com");
+            assert_eq!(built.args[server_idx + 2], "--port");
+            assert_eq!(built.args[server_idx + 3], "25566");
+            assert!(!built.args.iter().any(|a| a == "--quickPlayMultiplayer"));
+
+            inst.quick_connect_server = Some("mc.hypixel.net".into());
+            let built_no_port =
+                build_command_args(&inst, &make_bundle(legacy_ver), &offline_session(), ";");
+            let server_idx = built_no_port
+                .args
+                .iter()
+                .position(|a| a == "--server")
+                .unwrap();
+            assert_eq!(built_no_port.args[server_idx + 1], "mc.hypixel.net");
+            assert!(!built_no_port.args.iter().any(|a| a == "--port"));
+            assert!(!built_no_port
+                .args
+                .iter()
+                .any(|a| a == "--quickPlayMultiplayer"));
+        }
+
+        // Modern (1.20+) emits --quickPlayMultiplayer
+        for modern_ver in ["1.20.4", "1.21.4", "26.4.1"] {
+            let mut inst = sample_instance(modern_ver);
+            inst.quick_connect_server = Some("play.example.com:25566".into());
+            let built = build_command_args(&inst, &make_bundle(modern_ver), &offline_session(), ";");
+            let qp_idx = built
+                .args
+                .iter()
+                .position(|a| a == "--quickPlayMultiplayer")
+                .unwrap();
+            assert_eq!(built.args[qp_idx + 1], "play.example.com:25566");
+            assert!(!built.args.iter().any(|a| a == "--server"));
+            assert!(!built.args.iter().any(|a| a == "--port"));
+
+            inst.quick_connect_server = Some("[::1]:25570".into());
+            let built_v6 =
+                build_command_args(&inst, &make_bundle(modern_ver), &offline_session(), ";");
+            let qp_idx = built_v6
+                .args
+                .iter()
+                .position(|a| a == "--quickPlayMultiplayer")
+                .unwrap();
+            assert_eq!(built_v6.args[qp_idx + 1], "[::1]:25570");
+
+            inst.quick_connect_server = Some("[::1]".into());
+            let built_v6_no_port =
+                build_command_args(&inst, &make_bundle(modern_ver), &offline_session(), ";");
+            let qp_idx = built_v6_no_port
+                .args
+                .iter()
+                .position(|a| a == "--quickPlayMultiplayer")
+                .unwrap();
+            assert_eq!(built_v6_no_port.args[qp_idx + 1], "[::1]");
+        }
     }
 }
