@@ -3,7 +3,7 @@ use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -18,12 +18,30 @@ const RECONNECT_INTERVAL: Duration = Duration::from_secs(15);
 const SYNC_WAIT_TIMEOUT: Duration = Duration::from_millis(600);
 const SHUTDOWN_WAIT_TIMEOUT: Duration = Duration::from_millis(500);
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum DiscordRpcMode {
+    Off,
+    Minimal,
+    #[default]
+    Detailed,
+}
+
+impl DiscordRpcMode {
+    pub fn is_enabled(self) -> bool {
+        !matches!(self, Self::Off)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DiscordPresence {
-    Idle {
-        started_at: u64,
+    InLauncher,
+    Starting {
+        instance_name: String,
+        loader: String,
+        mc_version: String,
     },
-    Playing {
+    InGame {
         instance_name: String,
         loader: String,
         mc_version: String,
@@ -32,14 +50,20 @@ pub enum DiscordPresence {
 }
 
 impl DiscordPresence {
-    pub fn idle_now() -> Self {
-        Self::Idle {
-            started_at: current_unix_secs(),
+    pub fn in_launcher() -> Self {
+        Self::InLauncher
+    }
+
+    pub fn starting(instance_name: String, loader: String, mc_version: String) -> Self {
+        Self::Starting {
+            instance_name,
+            loader,
+            mc_version,
         }
     }
 
-    pub fn playing_now(instance_name: String, loader: String, mc_version: String) -> Self {
-        Self::Playing {
+    pub fn in_game_now(instance_name: String, loader: String, mc_version: String) -> Self {
+        Self::InGame {
             instance_name,
             loader,
             mc_version,
@@ -47,10 +71,28 @@ impl DiscordPresence {
         }
     }
 
-    pub fn summary(&self) -> String {
+    pub fn summary(&self, mode: DiscordRpcMode) -> String {
+        if mode == DiscordRpcMode::Off {
+            return "Off".to_string();
+        }
         match self {
-            Self::Idle { .. } => "In the menus".to_string(),
-            Self::Playing { instance_name, .. } => format!("Playing {instance_name}"),
+            Self::InLauncher => "In Launcher".to_string(),
+            Self::Starting { mc_version, .. } => match mode {
+                DiscordRpcMode::Minimal => "Starting Minecraft".to_string(),
+                DiscordRpcMode::Detailed => format!("Starting Minecraft {mc_version}"),
+                DiscordRpcMode::Off => "Off".to_string(),
+            },
+            Self::InGame {
+                instance_name,
+                mc_version,
+                ..
+            } => match mode {
+                DiscordRpcMode::Minimal => format!("In-Game · MC {mc_version}"),
+                DiscordRpcMode::Detailed => {
+                    format!("In-Game · {instance_name} (MC {mc_version})")
+                }
+                DiscordRpcMode::Off => "Off".to_string(),
+            },
         }
     }
 }
@@ -58,6 +100,7 @@ impl DiscordPresence {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DiscordRpcStatus {
+    pub mode: DiscordRpcMode,
     pub enabled: bool,
     pub connected: bool,
     pub presence: String,
@@ -67,8 +110,8 @@ pub struct DiscordRpcStatus {
 pub type DiscordStatusSink = Arc<dyn Fn(DiscordRpcStatus) + Send + Sync>;
 
 enum RpcCommand {
-    SetEnabled {
-        enabled: bool,
+    SetMode {
+        mode: DiscordRpcMode,
         ack: Option<Sender<()>>,
     },
     SetPresence(DiscordPresence),
@@ -107,33 +150,70 @@ pub fn build_handshake_payload(client_id: &str) -> String {
     .to_string()
 }
 
-pub fn build_activity_payload(presence: &DiscordPresence, pid: u32, nonce: &str) -> String {
+pub fn build_activity_payload(
+    presence: &DiscordPresence,
+    mode: DiscordRpcMode,
+    pid: u32,
+    nonce: &str,
+) -> String {
     let activity = match presence {
-        DiscordPresence::Idle { started_at } => json!({
-            "details": "In the menus",
-            "timestamps": {
-                "start": started_at,
-            },
-        }),
-        DiscordPresence::Playing {
+        DiscordPresence::InLauncher => match mode {
+            DiscordRpcMode::Minimal => json!({
+                "details": "In Launcher",
+            }),
+            _ => json!({
+                "details": "In Launcher",
+                "state": "Browsing profiles",
+            }),
+        },
+        DiscordPresence::Starting {
+            instance_name,
+            loader,
+            mc_version,
+        } => match mode {
+            DiscordRpcMode::Minimal => json!({
+                "details": "Starting Minecraft",
+            }),
+            _ => {
+                let state_text = if loader.trim().is_empty() {
+                    format!("Minecraft {mc_version}")
+                } else {
+                    format!("{loader} · Minecraft {mc_version}")
+                };
+                json!({
+                    "details": format!("Starting {instance_name}"),
+                    "state": state_text,
+                })
+            }
+        },
+        DiscordPresence::InGame {
             instance_name,
             loader,
             mc_version,
             started_at,
-        } => {
-            let state_text = if loader.trim().is_empty() {
-                format!("MC {mc_version}")
-            } else {
-                format!("{loader} · MC {mc_version}")
-            };
-            json!({
-                "details": format!("Playing {instance_name}"),
-                "state": state_text,
+        } => match mode {
+            DiscordRpcMode::Minimal => json!({
+                "details": "In-Game",
+                "state": format!("Minecraft {mc_version}"),
                 "timestamps": {
                     "start": started_at,
                 },
-            })
-        }
+            }),
+            _ => {
+                let state_text = if loader.trim().is_empty() {
+                    format!("Minecraft {mc_version}")
+                } else {
+                    format!("{loader} · Minecraft {mc_version}")
+                };
+                json!({
+                    "details": format!("In-Game · {instance_name}"),
+                    "state": state_text,
+                    "timestamps": {
+                        "start": started_at,
+                    },
+                })
+            }
+        },
     };
 
     json!({
@@ -249,10 +329,14 @@ impl DiscordIpcConnection {
         Ok((op, String::from_utf8_lossy(&buf).to_string()))
     }
 
-    fn send_activity(&mut self, presence: &DiscordPresence) -> Result<(), String> {
+    fn send_activity(
+        &mut self,
+        presence: &DiscordPresence,
+        mode: DiscordRpcMode,
+    ) -> Result<(), String> {
         let pid = std::process::id();
         let nonce = Uuid::new_v4().to_string();
-        let payload = build_activity_payload(presence, pid, &nonce);
+        let payload = build_activity_payload(presence, mode, pid, &nonce);
         let frame = encode_frame(OP_FRAME, &payload);
         self.stream
             .write_all(&frame)
@@ -288,32 +372,32 @@ pub struct DiscordRpcManager {
 }
 
 impl DiscordRpcManager {
-    pub fn new(initial_enabled: bool) -> Self {
-        Self::new_with_listener(initial_enabled, None)
+    pub fn new(initial_mode: DiscordRpcMode) -> Self {
+        Self::new_with_listener(initial_mode, None)
     }
 
-    pub fn new_with_listener(initial_enabled: bool, listener: Option<DiscordStatusSink>) -> Self {
+    pub fn new_with_listener(
+        initial_mode: DiscordRpcMode,
+        listener: Option<DiscordStatusSink>,
+    ) -> Self {
         Self::new_with_connector(
-            initial_enabled,
+            initial_mode,
             listener,
             Box::new(DiscordIpcConnection::connect),
         )
     }
 
     fn new_with_connector(
-        initial_enabled: bool,
+        initial_mode: DiscordRpcMode,
         listener: Option<DiscordStatusSink>,
         connector: IpcConnector,
     ) -> Self {
-        let initial_presence = DiscordPresence::idle_now();
+        let initial_presence = DiscordPresence::in_launcher();
         let status = Arc::new(Mutex::new(DiscordRpcStatus {
-            enabled: initial_enabled,
+            mode: initial_mode,
+            enabled: initial_mode.is_enabled(),
             connected: false,
-            presence: if initial_enabled {
-                initial_presence.summary()
-            } else {
-                "Disabled".to_string()
-            },
+            presence: initial_presence.summary(initial_mode),
             last_error: None,
         }));
 
@@ -324,23 +408,20 @@ impl DiscordRpcManager {
         let _ = std::thread::Builder::new()
             .name("discord-rpc".to_string())
             .spawn(move || {
-                let mut enabled = initial_enabled;
+                let mut mode = initial_mode;
                 let mut presence = initial_presence;
                 let mut conn: Option<DiscordIpcConnection> = None;
                 let mut last_attempt: Option<Instant> = None;
 
-                let sync_status = |enabled: bool,
+                let sync_status = |mode: DiscordRpcMode,
                                    connected: bool,
                                    presence: &DiscordPresence,
                                    last_error: Option<String>| {
                     let next_status = DiscordRpcStatus {
-                        enabled,
+                        mode,
+                        enabled: mode.is_enabled(),
                         connected,
-                        presence: if enabled {
-                            presence.summary()
-                        } else {
-                            "Disabled".to_string()
-                        },
+                        presence: presence.summary(mode),
                         last_error,
                     };
 
@@ -365,7 +446,8 @@ impl DiscordRpcManager {
                 let try_connect_and_send =
                     |conn: &mut Option<DiscordIpcConnection>,
                      last_attempt: &mut Option<Instant>,
-                     presence: &DiscordPresence| {
+                     presence: &DiscordPresence,
+                     mode: DiscordRpcMode| {
                         if conn.is_none() {
                             *last_attempt = Some(Instant::now());
                             match connector() {
@@ -373,31 +455,31 @@ impl DiscordRpcManager {
                                     *conn = Some(c);
                                 }
                                 Err(err) => {
-                                    sync_status(true, false, presence, Some(err));
+                                    sync_status(mode, false, presence, Some(err));
                                     return;
                                 }
                             }
                         }
 
                         if let Some(c) = conn.as_mut() {
-                            match c.send_activity(presence) {
+                            match c.send_activity(presence, mode) {
                                 Ok(()) => {
-                                    sync_status(true, true, presence, None);
+                                    sync_status(mode, true, presence, None);
                                 }
                                 Err(err) => {
                                     *conn = None;
-                                    sync_status(true, false, presence, Some(err));
+                                    sync_status(mode, false, presence, Some(err));
                                 }
                             }
                         }
                     };
 
-                if enabled {
-                    try_connect_and_send(&mut conn, &mut last_attempt, &presence);
+                if mode.is_enabled() {
+                    try_connect_and_send(&mut conn, &mut last_attempt, &presence, mode);
                 }
 
                 loop {
-                    let msg = if enabled && conn.is_none() {
+                    let msg = if mode.is_enabled() && conn.is_none() {
                         let wait = match last_attempt {
                             Some(ts) => RECONNECT_INTERVAL.saturating_sub(ts.elapsed()),
                             None => Duration::ZERO,
@@ -415,20 +497,28 @@ impl DiscordRpcManager {
                     };
 
                     match msg {
-                        Some(RpcCommand::SetEnabled {
-                            enabled: next_enabled,
+                        Some(RpcCommand::SetMode {
+                            mode: next_mode,
                             ack,
                         }) => {
-                            if enabled != next_enabled {
-                                enabled = next_enabled;
-                                if enabled {
-                                    last_attempt = None;
-                                    try_connect_and_send(&mut conn, &mut last_attempt, &presence);
+                            if mode != next_mode {
+                                let was_enabled = mode.is_enabled();
+                                mode = next_mode;
+                                if mode.is_enabled() {
+                                    if !was_enabled {
+                                        last_attempt = None;
+                                    }
+                                    try_connect_and_send(
+                                        &mut conn,
+                                        &mut last_attempt,
+                                        &presence,
+                                        mode,
+                                    );
                                 } else {
                                     if let Some(c) = conn.take() {
                                         c.clear_and_close();
                                     }
-                                    sync_status(false, false, &presence, None);
+                                    sync_status(mode, false, &presence, None);
                                 }
                             }
                             if let Some(ack_tx) = ack {
@@ -437,25 +527,25 @@ impl DiscordRpcManager {
                         }
                         Some(RpcCommand::SetPresence(next_presence)) => {
                             presence = next_presence;
-                            if enabled {
-                                try_connect_and_send(&mut conn, &mut last_attempt, &presence);
+                            if mode.is_enabled() {
+                                try_connect_and_send(&mut conn, &mut last_attempt, &presence, mode);
                             } else {
-                                sync_status(false, false, &presence, None);
+                                sync_status(mode, false, &presence, None);
                             }
                         }
                         Some(RpcCommand::Shutdown { ack }) => {
                             if let Some(c) = conn.take() {
                                 c.clear_and_close();
                             }
-                            sync_status(enabled, false, &presence, None);
+                            sync_status(mode, false, &presence, None);
                             if let Some(ack_tx) = ack {
                                 let _ = ack_tx.send(());
                             }
                             break;
                         }
                         None => {
-                            if enabled && conn.is_none() {
-                                try_connect_and_send(&mut conn, &mut last_attempt, &presence);
+                            if mode.is_enabled() && conn.is_none() {
+                                try_connect_and_send(&mut conn, &mut last_attempt, &presence, mode);
                             }
                         }
                     }
@@ -469,12 +559,12 @@ impl DiscordRpcManager {
         }
     }
 
-    pub fn set_enabled(&self, enabled: bool) {
+    pub fn set_mode(&self, mode: DiscordRpcMode) {
         let (ack_tx, ack_rx) = mpsc::channel();
         let synced = self
             .tx
-            .send(RpcCommand::SetEnabled {
-                enabled,
+            .send(RpcCommand::SetMode {
+                mode,
                 ack: Some(ack_tx),
             })
             .is_ok()
@@ -483,13 +573,14 @@ impl DiscordRpcManager {
         if !synced {
             let updated = if let Ok(mut guard) = self.status.lock() {
                 let prev = guard.clone();
-                guard.enabled = enabled;
-                if !enabled {
+                guard.mode = mode;
+                guard.enabled = mode.is_enabled();
+                if !mode.is_enabled() {
                     guard.connected = false;
-                    guard.presence = "Disabled".to_string();
+                    guard.presence = "Off".to_string();
                     guard.last_error = None;
-                } else if guard.presence == "Disabled" {
-                    guard.presence = "In the menus".to_string();
+                } else if guard.presence == "Off" {
+                    guard.presence = DiscordPresence::in_launcher().summary(mode);
                     guard.last_error = None;
                 }
                 if *guard != prev {
@@ -508,16 +599,34 @@ impl DiscordRpcManager {
         }
     }
 
-    pub fn set_idle(&self) {
-        let _ = self
-            .tx
-            .send(RpcCommand::SetPresence(DiscordPresence::idle_now()));
+    pub fn set_enabled(&self, enabled: bool) {
+        self.set_mode(if enabled {
+            DiscordRpcMode::Detailed
+        } else {
+            DiscordRpcMode::Off
+        });
     }
 
-    pub fn set_playing(&self, instance_name: String, loader: String, mc_version: String) {
+    pub fn set_in_launcher(&self) {
         let _ = self
             .tx
-            .send(RpcCommand::SetPresence(DiscordPresence::playing_now(
+            .send(RpcCommand::SetPresence(DiscordPresence::in_launcher()));
+    }
+
+    pub fn set_starting(&self, instance_name: String, loader: String, mc_version: String) {
+        let _ = self
+            .tx
+            .send(RpcCommand::SetPresence(DiscordPresence::starting(
+                instance_name,
+                loader,
+                mc_version,
+            )));
+    }
+
+    pub fn set_in_game(&self, instance_name: String, loader: String, mc_version: String) {
+        let _ = self
+            .tx
+            .send(RpcCommand::SetPresence(DiscordPresence::in_game_now(
                 instance_name,
                 loader,
                 mc_version,
@@ -540,9 +649,10 @@ impl DiscordRpcManager {
             .lock()
             .map(|g| g.clone())
             .unwrap_or_else(|_| DiscordRpcStatus {
+                mode: DiscordRpcMode::Off,
                 enabled: false,
                 connected: false,
-                presence: "Disabled".to_string(),
+                presence: "Off".to_string(),
                 last_error: Some("Discord RPC status lock poisoned".to_string()),
             })
     }
@@ -568,76 +678,185 @@ mod tests {
     }
 
     #[test]
-    fn builds_idle_and_playing_activity_payloads() {
-        let idle = DiscordPresence::Idle { started_at: 1000 };
-        let idle_json: Value =
-            serde_json::from_str(&build_activity_payload(&idle, 42, "n1")).unwrap();
-        assert_eq!(idle_json["cmd"], "SET_ACTIVITY");
-        assert_eq!(idle_json["args"]["pid"], 42);
-        assert_eq!(idle_json["args"]["activity"]["details"], "In the menus");
-        assert_eq!(idle_json["args"]["activity"]["timestamps"]["start"], 1000);
-        assert!(idle_json["args"]["activity"].get("state").is_none());
+    fn builds_presence_payloads_with_timestamps_only_in_game() {
+        let launcher = DiscordPresence::InLauncher;
+        let launcher_detailed: Value = serde_json::from_str(&build_activity_payload(
+            &launcher,
+            DiscordRpcMode::Detailed,
+            42,
+            "n1",
+        ))
+        .unwrap();
+        assert_eq!(launcher_detailed["args"]["activity"]["details"], "In Launcher");
+        assert_eq!(
+            launcher_detailed["args"]["activity"]["state"],
+            "Browsing profiles"
+        );
+        assert!(launcher_detailed["args"]["activity"]
+            .get("timestamps")
+            .is_none());
 
-        let playing = DiscordPresence::Playing {
+        let launcher_minimal: Value = serde_json::from_str(&build_activity_payload(
+            &launcher,
+            DiscordRpcMode::Minimal,
+            42,
+            "n2",
+        ))
+        .unwrap();
+        assert_eq!(launcher_minimal["args"]["activity"]["details"], "In Launcher");
+        assert!(launcher_minimal["args"]["activity"].get("state").is_none());
+        assert!(launcher_minimal["args"]["activity"]
+            .get("timestamps")
+            .is_none());
+
+        let starting = DiscordPresence::Starting {
+            instance_name: "Daily Driver".into(),
+            loader: "Fabric".into(),
+            mc_version: "1.21.4".into(),
+        };
+        let starting_detailed: Value = serde_json::from_str(&build_activity_payload(
+            &starting,
+            DiscordRpcMode::Detailed,
+            42,
+            "n3",
+        ))
+        .unwrap();
+        assert_eq!(
+            starting_detailed["args"]["activity"]["details"],
+            "Starting Daily Driver"
+        );
+        assert_eq!(
+            starting_detailed["args"]["activity"]["state"],
+            "Fabric · Minecraft 1.21.4"
+        );
+        assert!(starting_detailed["args"]["activity"]
+            .get("timestamps")
+            .is_none());
+
+        let starting_minimal: Value = serde_json::from_str(&build_activity_payload(
+            &starting,
+            DiscordRpcMode::Minimal,
+            42,
+            "n4",
+        ))
+        .unwrap();
+        assert_eq!(
+            starting_minimal["args"]["activity"]["details"],
+            "Starting Minecraft"
+        );
+        assert!(starting_minimal["args"]["activity"].get("state").is_none());
+        assert!(starting_minimal["args"]["activity"]
+            .get("timestamps")
+            .is_none());
+
+        let in_game = DiscordPresence::InGame {
             instance_name: "Daily Driver".into(),
             loader: "Fabric".into(),
             mc_version: "1.21.4".into(),
             started_at: 2000,
         };
-        let play_json: Value =
-            serde_json::from_str(&build_activity_payload(&playing, 99, "n2")).unwrap();
+        let in_game_detailed: Value = serde_json::from_str(&build_activity_payload(
+            &in_game,
+            DiscordRpcMode::Detailed,
+            99,
+            "n5",
+        ))
+        .unwrap();
         assert_eq!(
-            play_json["args"]["activity"]["details"],
-            "Playing Daily Driver"
+            in_game_detailed["args"]["activity"]["details"],
+            "In-Game · Daily Driver"
         );
-        assert_eq!(play_json["args"]["activity"]["state"], "Fabric · MC 1.21.4");
-        assert_eq!(play_json["args"]["activity"]["timestamps"]["start"], 2000);
+        assert_eq!(
+            in_game_detailed["args"]["activity"]["state"],
+            "Fabric · Minecraft 1.21.4"
+        );
+        assert_eq!(
+            in_game_detailed["args"]["activity"]["timestamps"]["start"],
+            2000
+        );
+
+        let in_game_minimal: Value = serde_json::from_str(&build_activity_payload(
+            &in_game,
+            DiscordRpcMode::Minimal,
+            99,
+            "n6",
+        ))
+        .unwrap();
+        assert_eq!(in_game_minimal["args"]["activity"]["details"], "In-Game");
+        assert_eq!(
+            in_game_minimal["args"]["activity"]["state"],
+            "Minecraft 1.21.4"
+        );
+        assert_eq!(
+            in_game_minimal["args"]["activity"]["timestamps"]["start"],
+            2000
+        );
     }
 
     #[test]
     fn disabled_manager_does_not_block_or_connect() {
-        let mgr = DiscordRpcManager::new(false);
+        let mgr = DiscordRpcManager::new(DiscordRpcMode::Off);
         let st = mgr.status();
+        assert_eq!(st.mode, DiscordRpcMode::Off);
         assert!(!st.enabled);
         assert!(!st.connected);
-        assert_eq!(st.presence, "Disabled");
-        mgr.set_playing("Test".into(), "Vanilla".into(), "1.21.4".into());
-        mgr.set_idle();
+        assert_eq!(st.presence, "Off");
+        mgr.set_starting("Test".into(), "Vanilla".into(), "1.21.4".into());
+        mgr.set_in_game("Test".into(), "Vanilla".into(), "1.21.4".into());
+        mgr.set_in_launcher();
         mgr.shutdown();
     }
 
     #[test]
-    fn set_enabled_false_updates_status_immediately() {
+    fn set_mode_off_updates_status_immediately() {
         let mgr = DiscordRpcManager::new_with_connector(
-            true,
+            DiscordRpcMode::Detailed,
             None,
             Box::new(|| Err("Discord IPC unavailable".to_string())),
         );
-        mgr.set_enabled(false);
+        mgr.set_mode(DiscordRpcMode::Off);
         let st = mgr.status();
+        assert_eq!(st.mode, DiscordRpcMode::Off);
         assert!(!st.enabled);
         assert!(!st.connected);
-        assert_eq!(st.presence, "Disabled");
+        assert_eq!(st.presence, "Off");
         mgr.shutdown();
     }
 
     #[test]
-    fn presence_summary_uses_english_strings() {
-        let idle = DiscordPresence::Idle { started_at: 1 };
-        assert_eq!(idle.summary(), "In the menus");
+    fn presence_summary_respects_mode_and_omits_empty_loader() {
+        let launcher = DiscordPresence::InLauncher;
+        assert_eq!(launcher.summary(DiscordRpcMode::Off), "Off");
+        assert_eq!(launcher.summary(DiscordRpcMode::Minimal), "In Launcher");
+        assert_eq!(launcher.summary(DiscordRpcMode::Detailed), "In Launcher");
 
-        let playing = DiscordPresence::Playing {
+        let in_game = DiscordPresence::InGame {
             instance_name: "Loser Lite".into(),
             loader: "".into(),
             mc_version: "1.21.4".into(),
             started_at: 2,
         };
-        assert_eq!(playing.summary(), "Playing Loser Lite");
+        assert_eq!(
+            in_game.summary(DiscordRpcMode::Minimal),
+            "In-Game · MC 1.21.4"
+        );
+        assert_eq!(
+            in_game.summary(DiscordRpcMode::Detailed),
+            "In-Game · Loser Lite (MC 1.21.4)"
+        );
 
-        let payload: Value =
-            serde_json::from_str(&build_activity_payload(&playing, 7, "n3")).unwrap();
-        assert_eq!(payload["args"]["activity"]["details"], "Playing Loser Lite");
-        assert_eq!(payload["args"]["activity"]["state"], "MC 1.21.4");
+        let payload: Value = serde_json::from_str(&build_activity_payload(
+            &in_game,
+            DiscordRpcMode::Detailed,
+            7,
+            "n3",
+        ))
+        .unwrap();
+        assert_eq!(
+            payload["args"]["activity"]["details"],
+            "In-Game · Loser Lite"
+        );
+        assert_eq!(payload["args"]["activity"]["state"], "Minecraft 1.21.4");
     }
 
     fn wait_for_status<F>(
@@ -662,7 +881,7 @@ mod tests {
     }
 
     #[test]
-    fn toggle_and_shutdown_sync_status_and_notify_listener() {
+    fn mode_switching_and_shutdown_sync_status_and_notify_listener() {
         let state = Arc::new((
             Mutex::new(Vec::<DiscordRpcStatus>::new()),
             std::sync::Condvar::new(),
@@ -675,7 +894,7 @@ mod tests {
         });
 
         let mgr = DiscordRpcManager::new_with_connector(
-            false,
+            DiscordRpcMode::Off,
             Some(sink),
             Box::new(|| {
                 Ok(DiscordIpcConnection {
@@ -689,42 +908,45 @@ mod tests {
                 })
             }),
         );
-        mgr.set_enabled(true);
-        let enabled_event = wait_for_status(&state, Duration::from_secs(5), |s| {
-            s.enabled && (s.connected || s.last_error.is_some())
+        mgr.set_mode(DiscordRpcMode::Minimal);
+        let minimal_event = wait_for_status(&state, Duration::from_secs(5), |s| {
+            s.mode == DiscordRpcMode::Minimal && s.enabled
         });
-        assert!(enabled_event.enabled);
-        assert_eq!(enabled_event.presence, "In the menus");
-        assert!(enabled_event.connected || enabled_event.last_error.is_some());
+        assert_eq!(minimal_event.mode, DiscordRpcMode::Minimal);
+        assert!(minimal_event.enabled);
+        assert_eq!(minimal_event.presence, "In Launcher");
 
-        let enabled_status = mgr.status();
-        assert!(enabled_status.enabled);
-        assert_eq!(enabled_status.presence, "In the menus");
-        assert!(enabled_status.connected || enabled_status.last_error.is_some());
+        mgr.set_mode(DiscordRpcMode::Detailed);
+        let detailed_event = wait_for_status(&state, Duration::from_secs(5), |s| {
+            s.mode == DiscordRpcMode::Detailed && s.enabled
+        });
+        assert_eq!(detailed_event.mode, DiscordRpcMode::Detailed);
+        assert!(detailed_event.enabled);
+        assert_eq!(detailed_event.presence, "In Launcher");
 
-        mgr.set_enabled(false);
+        mgr.set_mode(DiscordRpcMode::Off);
         let disabled_event = wait_for_status(&state, Duration::from_secs(5), |s| {
-            !s.enabled && !s.connected && s.presence == "Disabled" && s.last_error.is_none()
+            s.mode == DiscordRpcMode::Off
+                && !s.enabled
+                && !s.connected
+                && s.presence == "Off"
+                && s.last_error.is_none()
         });
+        assert_eq!(disabled_event.mode, DiscordRpcMode::Off);
         assert!(!disabled_event.enabled);
         assert!(!disabled_event.connected);
-        assert_eq!(disabled_event.presence, "Disabled");
+        assert_eq!(disabled_event.presence, "Off");
         assert!(disabled_event.last_error.is_none());
-
-        let disabled_status = mgr.status();
-        assert!(!disabled_status.enabled);
-        assert!(!disabled_status.connected);
-        assert_eq!(disabled_status.presence, "Disabled");
-        assert!(disabled_status.last_error.is_none());
 
         mgr.shutdown();
         mgr.shutdown();
 
         let recorded = state.0.lock().unwrap();
-        assert!(recorded.iter().any(|s| s.enabled));
+        assert!(recorded.iter().any(|s| s.mode == DiscordRpcMode::Minimal));
+        assert!(recorded.iter().any(|s| s.mode == DiscordRpcMode::Detailed));
         assert!(recorded
             .iter()
-            .any(|s| !s.enabled && !s.connected && s.presence == "Disabled"));
+            .any(|s| s.mode == DiscordRpcMode::Off && !s.enabled && !s.connected));
     }
 
     struct MockTransport {
@@ -751,7 +973,7 @@ mod tests {
 
     #[test]
     fn send_activity_detects_close_eof_and_valid_frame() {
-        let idle = DiscordPresence::Idle { started_at: 123 };
+        let launcher = DiscordPresence::InLauncher;
 
         // Peer responds with OP_CLOSE
         let close_frame = encode_frame(OP_CLOSE, r#"{"code":1000,"message":"bye"}"#);
@@ -761,7 +983,9 @@ mod tests {
                 written: Vec::new(),
             }),
         };
-        let err = close_conn.send_activity(&idle).unwrap_err();
+        let err = close_conn
+            .send_activity(&launcher, DiscordRpcMode::Detailed)
+            .unwrap_err();
         assert!(err.contains("closed IPC"));
 
         // Peer closes pipe (EOF)
@@ -771,7 +995,9 @@ mod tests {
                 written: Vec::new(),
             }),
         };
-        assert!(eof_conn.send_activity(&idle).is_err());
+        assert!(eof_conn
+            .send_activity(&launcher, DiscordRpcMode::Detailed)
+            .is_err());
 
         // Peer responds with valid OP_FRAME
         let ok_frame = encode_frame(OP_FRAME, r#"{"cmd":"SET_ACTIVITY","evt":null}"#);
@@ -781,6 +1007,8 @@ mod tests {
                 written: Vec::new(),
             }),
         };
-        assert!(ok_conn.send_activity(&idle).is_ok());
+        assert!(ok_conn
+            .send_activity(&launcher, DiscordRpcMode::Detailed)
+            .is_ok());
     }
 }

@@ -52,6 +52,7 @@ pub fn run() {
             commands::get_settings,
             commands::save_settings,
             commands::get_discord_rpc_status,
+            commands::set_discord_rpc_mode,
             commands::set_discord_rpc_enabled,
             signature_packs::get_signature_packs,
             signature_packs::install_signature_pack,

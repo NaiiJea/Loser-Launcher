@@ -8,6 +8,7 @@ import type {
   ConsoleLogEvent,
   CreateInstanceRequest,
   DeviceCodePrompt,
+  DiscordRpcMode,
   DiscordRpcStatus,
   DownloadProgressEvent,
   ExportConsoleLogResult,
@@ -120,6 +121,7 @@ export const DEFAULT_SETTINGS: LauncherSettings = {
   maxConcurrentDownloads: 12,
   javaPathOverride: null,
   discordRpcEnabled: true,
+  discordRpcMode: 'detailed',
 };
 
 function createSeedInstances(): Instance[] {
@@ -1096,7 +1098,7 @@ export const api = {
     }
     const mods = loadMockMods();
     const list = mods[instanceId] ?? [];
-    const fallback = FALLBACK_MODS.find((m) => m.projectId === projectId);
+    const fallback = FALLBACK_MODS.find((m) => m.projectId === projectId || m.slug === projectId);
     const fileName = `${fallback?.slug ?? projectId}-mock.jar`;
     const existing = list.find((m) => m.fileName === fileName);
     if (existing) return existing;
@@ -1154,13 +1156,30 @@ export const api = {
   async getSettings(): Promise<LauncherSettings> {
     if (isTauriRuntime()) {
       const loaded = await invoke<LauncherSettings>('get_settings');
-      return { ...DEFAULT_SETTINGS, ...loaded };
+      const mode: DiscordRpcMode =
+        loaded.discordRpcMode ?? (loaded.discordRpcEnabled === false ? 'off' : 'detailed');
+      return {
+        ...DEFAULT_SETTINGS,
+        ...loaded,
+        discordRpcMode: mode,
+        discordRpcEnabled: mode !== 'off',
+      };
     }
-    return { ...DEFAULT_SETTINGS, ...readStorage(STORAGE_KEYS.settings, DEFAULT_SETTINGS) };
+    const stored = readStorage<Partial<LauncherSettings>>(STORAGE_KEYS.settings, DEFAULT_SETTINGS);
+    const mode: DiscordRpcMode =
+      stored.discordRpcMode ?? (stored.discordRpcEnabled === false ? 'off' : 'detailed');
+    return {
+      ...DEFAULT_SETTINGS,
+      ...stored,
+      discordRpcMode: mode,
+      discordRpcEnabled: mode !== 'off',
+    };
   },
 
   async saveSettings(settings: LauncherSettings): Promise<LauncherSettings> {
     if (isTauriRuntime()) return invoke<LauncherSettings>('save_settings', { settings });
+    const mode: DiscordRpcMode =
+      settings.discordRpcMode ?? (settings.discordRpcEnabled ? 'detailed' : 'off');
     const sanitized: LauncherSettings = {
       defaultRamMinMb: Math.max(512, Math.min(32768, settings.defaultRamMinMb)),
       defaultRamMaxMb: Math.max(
@@ -1170,13 +1189,15 @@ export const api = {
       defaultJvmArgs: settings.defaultJvmArgs.trim(),
       maxConcurrentDownloads: Math.max(2, Math.min(32, settings.maxConcurrentDownloads)),
       javaPathOverride: settings.javaPathOverride?.trim() || null,
-      discordRpcEnabled: settings.discordRpcEnabled,
+      discordRpcEnabled: mode !== 'off',
+      discordRpcMode: mode,
     };
     writeStorage(STORAGE_KEYS.settings, sanitized);
     emitMockDiscordRpc({
-      enabled: sanitized.discordRpcEnabled,
+      mode,
+      enabled: mode !== 'off',
       connected: false,
-      presence: sanitized.discordRpcEnabled ? 'In the menus' : 'Disabled',
+      presence: mode === 'off' ? 'Off' : 'In Launcher',
       lastError: null,
     });
     return sanitized;
@@ -1185,30 +1206,46 @@ export const api = {
   // Discord Rich Presence
   async getDiscordRpcStatus(): Promise<DiscordRpcStatus> {
     if (isTauriRuntime()) return invoke<DiscordRpcStatus>('get_discord_rpc_status');
-    const settings = { ...DEFAULT_SETTINGS, ...readStorage(STORAGE_KEYS.settings, DEFAULT_SETTINGS) };
+    const stored = readStorage<Partial<LauncherSettings>>(STORAGE_KEYS.settings, DEFAULT_SETTINGS);
+    const mode: DiscordRpcMode =
+      stored.discordRpcMode ?? (stored.discordRpcEnabled === false ? 'off' : 'detailed');
     return {
-      enabled: settings.discordRpcEnabled,
+      mode,
+      enabled: mode !== 'off',
       connected: false,
-      presence: settings.discordRpcEnabled ? 'In the menus' : 'Disabled',
+      presence: mode === 'off' ? 'Off' : 'In Launcher',
       lastError: null,
     };
+  },
+
+  async setDiscordRpcMode(mode: DiscordRpcMode): Promise<DiscordRpcStatus> {
+    if (isTauriRuntime()) {
+      return invoke<DiscordRpcStatus>('set_discord_rpc_mode', { mode });
+    }
+    const stored = readStorage<Partial<LauncherSettings>>(STORAGE_KEYS.settings, DEFAULT_SETTINGS);
+    const updated: LauncherSettings = {
+      ...DEFAULT_SETTINGS,
+      ...stored,
+      discordRpcMode: mode,
+      discordRpcEnabled: mode !== 'off',
+    };
+    writeStorage(STORAGE_KEYS.settings, updated);
+    const status: DiscordRpcStatus = {
+      mode,
+      enabled: mode !== 'off',
+      connected: false,
+      presence: mode === 'off' ? 'Off' : 'In Launcher',
+      lastError: null,
+    };
+    emitMockDiscordRpc(status);
+    return status;
   },
 
   async setDiscordRpcEnabled(enabled: boolean): Promise<DiscordRpcStatus> {
     if (isTauriRuntime()) {
       return invoke<DiscordRpcStatus>('set_discord_rpc_enabled', { enabled });
     }
-    const current = { ...DEFAULT_SETTINGS, ...readStorage(STORAGE_KEYS.settings, DEFAULT_SETTINGS) };
-    const updated: LauncherSettings = { ...current, discordRpcEnabled: enabled };
-    writeStorage(STORAGE_KEYS.settings, updated);
-    const status: DiscordRpcStatus = {
-      enabled,
-      connected: false,
-      presence: enabled ? 'In the menus' : 'Disabled',
-      lastError: null,
-    };
-    emitMockDiscordRpc(status);
-    return status;
+    return this.setDiscordRpcMode(enabled ? 'detailed' : 'off');
   },
 
   async onDiscordRpcStatus(cb: EventCallback<DiscordRpcStatus>): Promise<UnlistenFn> {

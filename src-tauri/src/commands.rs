@@ -8,7 +8,9 @@ use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_opener::OpenerExt;
 
 use crate::core::auth::AccountManager;
-use crate::core::discord::{DiscordRpcManager, DiscordRpcStatus, DiscordStatusSink};
+use crate::core::discord::{
+    DiscordRpcManager, DiscordRpcMode, DiscordRpcStatus, DiscordStatusSink,
+};
 use crate::core::downloader::{
     fetch_minecraft_versions, prepare_instance_files, MinecraftVersionInfo,
 };
@@ -56,7 +58,7 @@ impl AppState {
         let process = ProcessManager::new();
         let playtime = PlaytimeTracker::new();
         let discord_rpc = DiscordRpcManager::new_with_listener(
-            initial_settings.discord_rpc_enabled,
+            initial_settings.discord_rpc_mode,
             app.map(discord_status_sink),
         );
         Ok(Self {
@@ -385,6 +387,11 @@ pub async fn launch_instance(
         .process
         .try_begin_launch(inst.id.clone(), format!("Preparing {}", inst.name), &s_sink)
         .await?;
+    state.discord_rpc.set_starting(
+        inst.name.clone(),
+        inst.loader.as_str().to_string(),
+        inst.mc_version.clone(),
+    );
 
     state
         .process
@@ -476,18 +483,13 @@ pub async fn launch_instance(
 
         state.instances.touch_last_played(&inst.id)?;
         state.playtime.start(&inst.id);
-        state.discord_rpc.set_playing(
-            inst.name.clone(),
-            inst.loader.as_str().to_string(),
-            inst.mc_version.clone(),
-        );
 
         let playtime_ref = state.playtime.clone();
         let instances_ref = state.instances.clone();
         let discord_exit_ref = state.discord_rpc.clone();
         let on_exit = Arc::new(move || {
             playtime_ref.finish(&instances_ref);
-            discord_exit_ref.set_idle();
+            discord_exit_ref.set_in_launcher();
         });
 
         state
@@ -503,13 +505,19 @@ pub async fn launch_instance(
             )
             .await?;
 
+        state.discord_rpc.set_in_game(
+            inst.name.clone(),
+            inst.loader.as_str().to_string(),
+            inst.mc_version.clone(),
+        );
+
         Ok(())
     }
     .await;
 
     if let Err(err) = result {
         state.playtime.finish(&state.instances);
-        state.discord_rpc.set_idle();
+        state.discord_rpc.set_in_launcher();
         let safe_err = redact_secrets(&err.to_string(), &session_secrets);
         state
             .process
@@ -549,7 +557,7 @@ pub async fn kill_instance(app: AppHandle, state: State<'_, AppState>) -> Launch
         .kill(&console_sink(app.clone()), &state_sink(app))
         .await?;
     state.playtime.finish(&state.instances);
-    state.discord_rpc.set_idle();
+    state.discord_rpc.set_in_launcher();
     Ok(())
 }
 
@@ -938,7 +946,7 @@ pub fn save_settings(
     settings: LauncherSettings,
 ) -> LauncherResult<LauncherSettings> {
     let saved = save_settings_disk(&state.paths, &settings)?;
-    state.discord_rpc.set_enabled(saved.discord_rpc_enabled);
+    state.discord_rpc.set_mode(saved.discord_rpc_mode);
     Ok(saved)
 }
 
@@ -948,15 +956,29 @@ pub fn get_discord_rpc_status(state: State<'_, AppState>) -> LauncherResult<Disc
 }
 
 #[tauri::command]
+pub fn set_discord_rpc_mode(
+    state: State<'_, AppState>,
+    mode: DiscordRpcMode,
+) -> LauncherResult<DiscordRpcStatus> {
+    let mut settings = load_settings(&state.paths)?;
+    settings.discord_rpc_mode = mode;
+    settings.discord_rpc_enabled = mode.is_enabled();
+    let saved = save_settings_disk(&state.paths, &settings)?;
+    state.discord_rpc.set_mode(saved.discord_rpc_mode);
+    Ok(state.discord_rpc.status())
+}
+
+#[tauri::command]
 pub fn set_discord_rpc_enabled(
     state: State<'_, AppState>,
     enabled: bool,
 ) -> LauncherResult<DiscordRpcStatus> {
-    let mut settings = load_settings(&state.paths)?;
-    settings.discord_rpc_enabled = enabled;
-    let saved = save_settings_disk(&state.paths, &settings)?;
-    state.discord_rpc.set_enabled(saved.discord_rpc_enabled);
-    Ok(state.discord_rpc.status())
+    let mode = if enabled {
+        DiscordRpcMode::Detailed
+    } else {
+        DiscordRpcMode::Off
+    };
+    set_discord_rpc_mode(state, mode)
 }
 
 #[cfg(test)]

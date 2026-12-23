@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::core::discord::DiscordRpcMode;
 use crate::core::paths::AppPaths;
 use crate::error::{LauncherError, LauncherResult};
 
@@ -44,6 +45,8 @@ pub struct LauncherSettings {
     pub java_path_override: Option<String>,
     #[serde(default = "default_discord_rpc_enabled")]
     pub discord_rpc_enabled: bool,
+    #[serde(default)]
+    pub discord_rpc_mode: DiscordRpcMode,
 }
 
 impl Default for LauncherSettings {
@@ -55,6 +58,7 @@ impl Default for LauncherSettings {
             max_concurrent_downloads: default_max_concurrent_downloads(),
             java_path_override: None,
             discord_rpc_enabled: default_discord_rpc_enabled(),
+            discord_rpc_mode: DiscordRpcMode::default(),
         }
     }
 }
@@ -97,7 +101,8 @@ pub fn sanitize_settings(settings: &LauncherSettings) -> LauncherSettings {
             .as_ref()
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty()),
-        discord_rpc_enabled: settings.discord_rpc_enabled,
+        discord_rpc_enabled: settings.discord_rpc_mode.is_enabled(),
+        discord_rpc_mode: settings.discord_rpc_mode,
     }
 }
 
@@ -110,7 +115,16 @@ pub fn load_settings(paths: &AppPaths) -> LauncherResult<LauncherSettings> {
     if raw.trim().is_empty() {
         return Ok(LauncherSettings::default());
     }
-    let parsed: LauncherSettings = serde_json::from_str(&raw)?;
+    let value: serde_json::Value = serde_json::from_str(&raw)?;
+    let has_mode = value.get("discordRpcMode").is_some();
+    let mut parsed: LauncherSettings = serde_json::from_value(value)?;
+    if !has_mode {
+        parsed.discord_rpc_mode = if parsed.discord_rpc_enabled {
+            DiscordRpcMode::Detailed
+        } else {
+            DiscordRpcMode::Off
+        };
+    }
     Ok(sanitize_settings(&parsed))
 }
 
@@ -173,6 +187,7 @@ mod tests {
                 max_concurrent_downloads: 99,
                 java_path_override: Some("   ".into()),
                 discord_rpc_enabled: false,
+                discord_rpc_mode: DiscordRpcMode::Off,
             },
         )
         .unwrap();
@@ -183,6 +198,7 @@ mod tests {
         assert_eq!(saved.max_concurrent_downloads, 32);
         assert_eq!(saved.java_path_override, None);
         assert!(!saved.discord_rpc_enabled);
+        assert_eq!(saved.discord_rpc_mode, DiscordRpcMode::Off);
 
         let with_override = save_settings(
             &paths,
@@ -222,6 +238,30 @@ mod tests {
         assert_eq!(loaded.max_concurrent_downloads, 8);
         assert_eq!(loaded.java_path_override, None);
         assert!(loaded.discord_rpc_enabled);
+        assert_eq!(loaded.discord_rpc_mode, DiscordRpcMode::Detailed);
+    }
+
+    #[test]
+    fn derives_discord_mode_from_legacy_enabled_and_round_trips_minimal() {
+        let tmp = tempdir().unwrap();
+        let paths = AppPaths::with_base(tmp.path().to_path_buf()).unwrap();
+
+        std::fs::write(paths.settings_file(), r#"{"discordRpcEnabled": false}"#).unwrap();
+        let legacy_off = load_settings(&paths).unwrap();
+        assert!(!legacy_off.discord_rpc_enabled);
+        assert_eq!(legacy_off.discord_rpc_mode, DiscordRpcMode::Off);
+
+        save_settings(
+            &paths,
+            &LauncherSettings {
+                discord_rpc_mode: DiscordRpcMode::Minimal,
+                ..LauncherSettings::default()
+            },
+        )
+        .unwrap();
+        let loaded_minimal = load_settings(&paths).unwrap();
+        assert!(loaded_minimal.discord_rpc_enabled);
+        assert_eq!(loaded_minimal.discord_rpc_mode, DiscordRpcMode::Minimal);
     }
 
     #[test]
@@ -236,6 +276,7 @@ mod tests {
         assert_eq!(loaded.max_concurrent_downloads, 12);
         assert_eq!(loaded.java_path_override, None);
         assert!(loaded.discord_rpc_enabled);
+        assert_eq!(loaded.discord_rpc_mode, DiscordRpcMode::Detailed);
     }
 
     #[test]

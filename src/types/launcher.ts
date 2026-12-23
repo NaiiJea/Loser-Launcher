@@ -162,6 +162,8 @@ export interface InstanceDiskUsage {
   cleanedBytes: number;
 }
 
+export type DiscordRpcMode = 'off' | 'minimal' | 'detailed';
+
 export interface LauncherSettings {
   defaultRamMinMb: number;
   defaultRamMaxMb: number;
@@ -169,9 +171,11 @@ export interface LauncherSettings {
   maxConcurrentDownloads: number;
   javaPathOverride: string | null;
   discordRpcEnabled: boolean;
+  discordRpcMode: DiscordRpcMode;
 }
 
 export interface DiscordRpcStatus {
+  mode: DiscordRpcMode;
   enabled: boolean;
   connected: boolean;
   presence: string;
