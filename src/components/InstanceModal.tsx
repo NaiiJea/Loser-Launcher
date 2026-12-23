@@ -95,6 +95,7 @@ export function InstanceModal({
   const [width, setWidth] = useState('');
   const [height, setHeight] = useState('');
   const [javaPathOverride, setJavaPathOverride] = useState<string | null>(null);
+  const [quickConnectServer, setQuickConnectServer] = useState('');
   const [javaList, setJavaList] = useState<JavaInstallation[]>([]);
 
   const [versions, setVersions] = useState<MinecraftVersionInfo[]>([]);
@@ -125,6 +126,7 @@ export function InstanceModal({
       setWidth(editing.width ? String(editing.width) : '');
       setHeight(editing.height ? String(editing.height) : '');
       setJavaPathOverride(editing.javaPathOverride ?? null);
+      setQuickConnectServer(editing.quickConnectServer ?? '');
     } else {
       setName('');
       setMcVersion('1.21.4');
@@ -136,6 +138,7 @@ export function InstanceModal({
       setWidth('1280');
       setHeight('720');
       setJavaPathOverride(null);
+      setQuickConnectServer('');
     }
     setVersionQuery('');
     setDiskUsage(null);
@@ -273,6 +276,7 @@ export function InstanceModal({
         width: parsedW,
         height: parsedH,
         javaPathOverride: javaPathOverride?.trim() || null,
+        quickConnectServer: quickConnectServer.trim() || null,
       };
       if (editing) await onSave({ id: editing.id, ...common }, true);
       else await onSave(common, false);
@@ -533,6 +537,19 @@ export function InstanceModal({
               onChange={(e) => setHeight(e.target.value)}
               placeholder="HEIGHT"
               className="bento-input h-8 px-3 font-mono-code text-[11px]"
+            />
+          </div>
+
+          <div>
+            <label className="block font-mono-code text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-400 mb-1.5">
+              QUICK-CONNECT SERVER
+            </label>
+            <input
+              type="text"
+              value={quickConnectServer}
+              onChange={(e) => setQuickConnectServer(e.target.value)}
+              placeholder="play.example.com or host:port (optional)"
+              className="bento-input h-8 w-full px-3 font-mono-code text-[11px]"
             />
           </div>
 

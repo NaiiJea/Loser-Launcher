@@ -77,6 +77,7 @@ mod tests {
                 signature_pack_id: None,
                 java_major_override: None,
                 java_path_override: None,
+                quick_connect_server: None,
             })
             .unwrap();
 

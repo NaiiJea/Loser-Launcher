@@ -544,6 +544,54 @@ pub fn validate_launch_inputs(
     Ok(())
 }
 
+/// Parse an optional quick-connect server address (`host`, `host:port`, or `[ipv6]:port`)
+/// into `(host, optional_port)` for Minecraft's `--server` and `--port` launch flags.
+pub fn parse_quick_connect_server(raw: &str) -> Option<(String, Option<u16>)> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return None;
+    }
+
+    if let Some(rest) = trimmed.strip_prefix('[') {
+        let end = rest.find(']')?;
+        let host = rest[..end].trim();
+        if host.is_empty() {
+            return None;
+        }
+        let after = &rest[end + 1..];
+        let port = if let Some(port_str) = after.strip_prefix(':') {
+            let p = port_str.parse::<u16>().ok()?;
+            if p == 0 {
+                return None;
+            }
+            Some(p)
+        } else if after.is_empty() {
+            None
+        } else {
+            return None;
+        };
+        return Some((host.to_string(), port));
+    }
+
+    if let Some((host, port_str)) = trimmed.split_once(':') {
+        if port_str.contains(':') {
+            // Unbracketed IPv6 literal
+            return Some((trimmed.to_string(), None));
+        }
+        let host = host.trim();
+        if host.is_empty() {
+            return None;
+        }
+        let p = port_str.parse::<u16>().ok()?;
+        if p == 0 {
+            return None;
+        }
+        return Some((host.to_string(), Some(p)));
+    }
+
+    Some((trimmed.to_string(), None))
+}
+
 /// Pure testable function that builds the full JVM + Minecraft command-line argument vector
 /// for both legacy (1.8.9) and modern (1.13–2026) version manifests.
 pub fn build_command_args(
@@ -647,6 +695,20 @@ pub fn build_command_args(
             args.push(w.to_string());
             args.push("--height".to_string());
             args.push(h.to_string());
+        }
+    }
+
+    // Optional quick-connect server (--server <host> [--port <port>])
+    if let Some(raw_server) = instance.quick_connect_server.as_deref() {
+        if !args.iter().any(|a| a == "--server") {
+            if let Some((host, port)) = parse_quick_connect_server(raw_server) {
+                args.push("--server".to_string());
+                args.push(host);
+                if let Some(port) = port {
+                    args.push("--port".to_string());
+                    args.push(port.to_string());
+                }
+            }
         }
     }
 
@@ -1085,6 +1147,7 @@ mod tests {
             total_playtime_secs: 0,
             java_major_override: None,
             java_path_override: None,
+            quick_connect_server: None,
         }
     }
 
@@ -1255,6 +1318,7 @@ mod tests {
             total_playtime_secs: 0,
             java_major_override: None,
             java_path_override: None,
+            quick_connect_server: None,
         };
         let base_bundle = ResolvedLaunchBundle {
             version_id: "1.21.4".into(),
@@ -1356,5 +1420,53 @@ mod tests {
         assert!(
             validate_launch_inputs(&java_path, &base_inst, &base_bundle, &bad_session).is_err()
         );
+    }
+
+    #[test]
+    fn quick_connect_server_appends_server_and_optional_port_args() {
+        assert_eq!(
+            parse_quick_connect_server("play.example.com"),
+            Some(("play.example.com".into(), None))
+        );
+        assert_eq!(
+            parse_quick_connect_server("play.example.com:25566"),
+            Some(("play.example.com".into(), Some(25566)))
+        );
+        assert_eq!(
+            parse_quick_connect_server("[::1]:25570"),
+            Some(("::1".into(), Some(25570)))
+        );
+        assert_eq!(parse_quick_connect_server("   "), None);
+        assert_eq!(parse_quick_connect_server("bad host"), None);
+
+        let mut inst = sample_instance("1.21.4");
+        inst.quick_connect_server = Some("play.example.com:25566".into());
+        let bundle = ResolvedLaunchBundle {
+            main_class: "net.minecraft.client.main.Main".into(),
+            version_id: "1.21.4".into(),
+            asset_index_id: "19".into(),
+            assets_dir: PathBuf::from("/meta/assets"),
+            natives_dir: PathBuf::from("/games/test/natives"),
+            classpath: vec![PathBuf::from("/versions/1.21.4.jar")],
+            java_major_version: 21,
+            legacy_minecraft_args: None,
+            modern_game_args: vec![],
+            modern_jvm_args: vec![],
+        };
+        let built = build_command_args(&inst, &bundle, &offline_session(), ";");
+        let server_idx = built.args.iter().position(|a| a == "--server").unwrap();
+        assert_eq!(built.args[server_idx + 1], "play.example.com");
+        assert_eq!(built.args[server_idx + 2], "--port");
+        assert_eq!(built.args[server_idx + 3], "25566");
+
+        inst.quick_connect_server = Some("mc.hypixel.net".into());
+        let built_no_port = build_command_args(&inst, &bundle, &offline_session(), ";");
+        let server_idx = built_no_port
+            .args
+            .iter()
+            .position(|a| a == "--server")
+            .unwrap();
+        assert_eq!(built_no_port.args[server_idx + 1], "mc.hypixel.net");
+        assert!(!built_no_port.args.iter().any(|a| a == "--port"));
     }
 }
