@@ -1,4 +1,4 @@
-import type { ConsoleLogEvent, LogLevel } from '../types/launcher';
+import type { ConsoleLogEvent, Instance, LogLevel } from '../types/launcher';
 
 const REDACTED = '[REDACTED]';
 
@@ -110,6 +110,65 @@ export function formatConsoleLogsForExport(logs: ConsoleLogEvent[]): string {
   return logs
     .map((entry) => `[${entry.timestamp}] [${entry.level}] ${redactConsoleLine(entry.line)}`)
     .join('\n');
+}
+
+export function detectClientOs(): string {
+  if (typeof navigator === 'undefined') return 'Unknown';
+  const raw = `${navigator.userAgent ?? ''} ${navigator.platform ?? ''}`.toLowerCase();
+  if (raw.includes('win')) return 'Windows';
+  if (raw.includes('mac') || raw.includes('darwin')) return 'macOS';
+  if (raw.includes('linux')) return 'Linux';
+  return 'Unknown';
+}
+
+export function extractJavaFromLogs(logs: ConsoleLogEvent[]): string | null {
+  const re = /\[Loser Launcher\] Using (Java \d+ \([^)]+\))/;
+  for (let i = logs.length - 1; i >= 0; i -= 1) {
+    const match = logs[i].line.match(re);
+    if (match?.[1]) return match[1];
+  }
+  return null;
+}
+
+export interface DebugInfoOptions {
+  launcherVersion: string | null;
+  os?: string;
+  instance: Instance | null;
+  javaVersion?: string | null;
+  logs: ConsoleLogEvent[];
+  maxLines?: number;
+}
+
+export function buildDebugInfoMarkdown({
+  launcherVersion,
+  os,
+  instance,
+  javaVersion,
+  logs,
+  maxLines = 40,
+}: DebugInfoOptions): string {
+  const launcherLine = launcherVersion?.trim() ? `v${launcherVersion.trim()}` : 'Unknown';
+  const osLine = os?.trim() || detectClientOs();
+  const mcLine = instance
+    ? `${instance.mcVersion} (${instance.loader}${instance.loaderVersion ? ` ${instance.loaderVersion}` : ''})`
+    : 'None selected';
+  const javaLine = javaVersion?.trim() || extractJavaFromLogs(logs) || 'Unknown';
+  const tail = logs.slice(-maxLines);
+  const logBlock = tail.length > 0 ? formatConsoleLogsForExport(tail) : '(no console output)';
+
+  const raw = [
+    '### Loser Launcher Debug Info',
+    `- **Launcher:** ${launcherLine}`,
+    `- **OS:** ${osLine}`,
+    `- **Minecraft:** ${mcLine}`,
+    `- **Java:** ${javaLine}`,
+    '',
+    '```log',
+    logBlock,
+    '```',
+  ].join('\n');
+
+  return redactConsoleText(raw);
 }
 
 export function buildConsoleExportFilename(instanceName?: string | null): string {

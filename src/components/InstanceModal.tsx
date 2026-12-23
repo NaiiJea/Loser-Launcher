@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
-import { X, Search, Loader2, Trash2 } from 'lucide-react';
+import { X, Search, Loader2, Trash2, AlertTriangle } from 'lucide-react';
 import { api } from '../lib/tauri';
+import { expectedJavaMajorForInstance, getJavaMismatchHint } from '../lib/javaVersions';
 import { JavaRuntimeSelector } from './JavaRuntimeSelector';
 import type {
   CreateInstanceRequest,
@@ -70,21 +71,6 @@ function supportsPerformancePreset(mcVersion: string): boolean {
   const minor = parts[1] ?? 0;
   if (major >= 26) return true;
   return major === 1 && minor >= 16;
-}
-
-function expectedJavaForInstance(
-  mcVersion: string,
-  loader: ModLoaderKind,
-  javaMajorOverride?: number | null
-): number {
-  if (javaMajorOverride) return javaMajorOverride;
-  const parts = mcVersion.split('.').map((n) => Number.parseInt(n, 10));
-  let base = 21;
-  if (parts[0] >= 26) base = 25;
-  else if (parts[0] === 1 && (parts[1] ?? 0) <= 16) base = 8;
-  else if (parts[0] === 1 && (parts[1] ?? 0) <= 20 && (parts[2] ?? 0) < 5) base = 17;
-  if (loader === 'Ornithe') return Math.max(base, 17);
-  return base;
 }
 
 export function InstanceModal({
@@ -616,7 +602,7 @@ export function InstanceModal({
               </span>
               <span className="font-mono-code text-[9.5px] text-zinc-500 tabular-nums">
                 Recommended: Java{' '}
-                {expectedJavaForInstance(mcVersion, loader, editing?.javaMajorOverride)}
+                {expectedJavaMajorForInstance(mcVersion, loader, editing?.javaMajorOverride)}
               </span>
             </div>
             <JavaRuntimeSelector
@@ -626,11 +612,46 @@ export function InstanceModal({
               autoLabel={
                 defaults.javaPathOverride
                   ? 'Auto (use global override)'
-                  : `Auto (Java ${expectedJavaForInstance(mcVersion, loader, editing?.javaMajorOverride)})`
+                  : `Auto (Java ${expectedJavaMajorForInstance(mcVersion, loader, editing?.javaMajorOverride)})`
               }
-              expectedMajor={expectedJavaForInstance(mcVersion, loader, editing?.javaMajorOverride)}
+              expectedMajor={expectedJavaMajorForInstance(mcVersion, loader, editing?.javaMajorOverride)}
               compact
             />
+            {!javaPathOverride?.trim() &&
+              (() => {
+                const globalMismatch = getJavaMismatchHint(
+                  {
+                    id: editing?.id ?? 'draft',
+                    name: name || 'Profile',
+                    mcVersion,
+                    loader,
+                    loaderVersion: loaderVersion || null,
+                    ramMinMb,
+                    ramMaxMb,
+                    jvmArgs,
+                    gameDir: editing?.gameDir ?? '',
+                    width: null,
+                    height: null,
+                    lastPlayed: null,
+                    createdAt: '',
+                    modCount: 0,
+                    javaMajorOverride: editing?.javaMajorOverride ?? null,
+                    javaPathOverride: null,
+                  },
+                  defaults.javaPathOverride,
+                  javaList
+                );
+                if (!globalMismatch) return null;
+                return (
+                  <div className="mt-1.5 flex items-center gap-1.5 text-[10.5px] leading-tight text-[#fbbf24] tabular-nums">
+                    <AlertTriangle className="h-3 w-3 shrink-0" />
+                    <span>
+                      Global override uses Java {globalMismatch.selectedMajor} · MC {mcVersion}{' '}
+                      expects Java {globalMismatch.expectedMajor}
+                    </span>
+                  </div>
+                );
+              })()}
           </div>
 
           <div>

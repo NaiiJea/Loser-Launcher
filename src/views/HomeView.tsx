@@ -14,6 +14,7 @@ import {
 import tqqBg from '../assets/tqq-bg.jpg';
 import { getVersionBanner } from '../lib/versionBanners';
 import { VersionBanner } from '../components/VersionBanner';
+import type { JavaMismatchHint } from '../lib/javaVersions';
 import type {
   DownloadProgressEvent,
   Instance,
@@ -36,6 +37,7 @@ interface HomeViewProps {
   downloadProgress: DownloadProgressEvent | null;
   onNavigate: (tab: NavTab) => void;
   tqqEnabled?: boolean;
+  javaMismatchHint?: JavaMismatchHint | null;
 }
 
 function formatLastPlayed(iso: string | null): string | null {
@@ -68,6 +70,7 @@ export function HomeView({
   downloadProgress,
   onNavigate,
   tqqEnabled = false,
+  javaMismatchHint = null,
 }: HomeViewProps) {
   const isDownloading =
     launchState.state === 'Downloading' &&
@@ -215,6 +218,25 @@ export function HomeView({
                 {selectedInstance.ramMaxMb} MB
                 {lastPlayedLabel ? ` · ${lastPlayedLabel}` : ''}
               </p>
+
+              {javaMismatchHint && !isDownloading && !isRunning && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    javaMismatchHint.source === 'instance'
+                      ? onEditInstance(selectedInstance)
+                      : onNavigate('settings')
+                  }
+                  className="mt-2.5 inline-flex items-center gap-1.5 rounded-[9px] border border-amber-500/35 bg-amber-500/15 backdrop-blur-md px-2.5 py-1 text-[11px] font-medium text-amber-200 hover:bg-amber-500/25 transition-colors cursor-pointer tabular-nums"
+                >
+                  <AlertTriangle className="h-3 w-3 shrink-0 text-[#fbbf24]" />
+                  <span>
+                    Java {javaMismatchHint.selectedMajor} selected (
+                    {javaMismatchHint.source === 'global' ? 'global' : 'profile'} override) · MC{' '}
+                    {selectedInstance.mcVersion} expects Java {javaMismatchHint.expectedMajor}
+                  </span>
+                </button>
+              )}
 
               {/* Prominent Play CTA + compact secondary actions */}
               <div className="mt-7 flex flex-wrap items-center gap-2.5">

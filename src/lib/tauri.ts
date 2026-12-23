@@ -49,7 +49,7 @@ declare const __APP_VERSION__: string | undefined;
 const APP_FALLBACK_VERSION =
   typeof __APP_VERSION__ === 'string' && __APP_VERSION__.trim()
     ? __APP_VERSION__.trim()
-    : '1.0.0-beta.6';
+    : '1.0.0';
 
 // ---------------------------------------------------------------------------
 // Browser Mock Event Bus & Persistence (used when not inside Tauri WebView)

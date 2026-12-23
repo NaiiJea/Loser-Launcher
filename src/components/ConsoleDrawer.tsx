@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Bug,
   Copy,
   Check,
   Download,
@@ -12,6 +13,7 @@ import {
 } from 'lucide-react';
 import {
   buildConsoleExportFilename,
+  buildDebugInfoMarkdown,
   capConsoleLogs,
   countConsoleLogsByLevel,
   filterConsoleLogs,
@@ -112,20 +114,34 @@ export function ConsolePanel({
   const [autoScroll, setAutoScroll] = useState(true);
   const [dismissedDiagnostics, setDismissedDiagnostics] = useState<string>('');
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'error'>('idle');
+  const [debugCopyStatus, setDebugCopyStatus] = useState<'idle' | 'copied' | 'error'>('idle');
+  const [launcherVersion, setLauncherVersion] = useState<string | null>(null);
   const [exportStatus, setExportStatus] = useState<'idle' | 'exporting' | 'exported' | 'error'>(
     'idle'
   );
   const bottomRef = useRef<HTMLDivElement>(null);
   const copyTimerRef = useRef<number | null>(null);
+  const debugCopyTimerRef = useRef<number | null>(null);
   const exportTimerRef = useRef<number | null>(null);
   const isMountedRef = useRef(true);
 
   useEffect(() => {
     isMountedRef.current = true;
+    let cancelled = false;
+    api
+      .getAppVersion()
+      .then((v) => {
+        if (!cancelled) setLauncherVersion(v);
+      })
+      .catch(() => {});
     return () => {
+      cancelled = true;
       isMountedRef.current = false;
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
+      }
+      if (debugCopyTimerRef.current !== null) {
+        window.clearTimeout(debugCopyTimerRef.current);
       }
       if (exportTimerRef.current !== null) {
         window.clearTimeout(exportTimerRef.current);
@@ -149,13 +165,10 @@ export function ConsolePanel({
     }
   }, [filtered, autoScroll]);
 
-  const handleCopy = async () => {
-    if (filtered.length === 0) return;
-    const text = formatConsoleLogsForExport(filtered);
-    let ok = false;
+  const copyToClipboard = async (text: string): Promise<boolean> => {
     try {
       await navigator.clipboard.writeText(text);
-      ok = true;
+      return true;
     } catch {
       try {
         const textarea = document.createElement('textarea');
@@ -165,12 +178,19 @@ export function ConsolePanel({
         textarea.style.opacity = '0';
         document.body.appendChild(textarea);
         textarea.select();
-        ok = document.execCommand('copy');
+        const ok = document.execCommand('copy');
         document.body.removeChild(textarea);
+        return ok;
       } catch {
-        ok = false;
+        return false;
       }
     }
+  };
+
+  const handleCopy = async () => {
+    if (filtered.length === 0) return;
+    const text = formatConsoleLogsForExport(filtered);
+    const ok = await copyToClipboard(text);
 
     if (!isMountedRef.current) return;
     setCopyStatus(ok ? 'copied' : 'error');
@@ -181,6 +201,26 @@ export function ConsolePanel({
       if (!isMountedRef.current) return;
       setCopyStatus('idle');
       copyTimerRef.current = null;
+    }, 1800);
+  };
+
+  const handleCopyDebugInfo = async () => {
+    const snippet = buildDebugInfoMarkdown({
+      launcherVersion,
+      instance: selectedInstance ?? null,
+      logs: cappedLogs,
+    });
+    const ok = await copyToClipboard(snippet);
+
+    if (!isMountedRef.current) return;
+    setDebugCopyStatus(ok ? 'copied' : 'error');
+    if (debugCopyTimerRef.current !== null) {
+      window.clearTimeout(debugCopyTimerRef.current);
+    }
+    debugCopyTimerRef.current = window.setTimeout(() => {
+      if (!isMountedRef.current) return;
+      setDebugCopyStatus('idle');
+      debugCopyTimerRef.current = null;
     }, 1800);
   };
 
@@ -302,6 +342,29 @@ export function ConsolePanel({
               : copyStatus === 'error'
                 ? 'Copy failed'
                 : 'Copy Log'}
+          </button>
+          <button
+            type="button"
+            onClick={handleCopyDebugInfo}
+            title="Copy redacted debug info snippet as Markdown"
+            className={`inline-flex items-center gap-1.5 rounded-[8px] px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
+              debugCopyStatus === 'copied'
+                ? 'bg-emerald-500/15 text-emerald-300'
+                : debugCopyStatus === 'error'
+                  ? 'bg-red-500/15 text-red-300'
+                  : 'bg-white/[0.04] text-zinc-300 hover:bg-white/[0.09] hover:text-white'
+            }`}
+          >
+            {debugCopyStatus === 'copied' ? (
+              <Check className="h-3 w-3" />
+            ) : (
+              <Bug className="h-3 w-3" />
+            )}
+            {debugCopyStatus === 'copied'
+              ? 'Copied'
+              : debugCopyStatus === 'error'
+                ? 'Copy failed'
+                : 'Copy Debug'}
           </button>
           <button
             type="button"
