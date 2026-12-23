@@ -1,5 +1,26 @@
 # Changelog
 
+## [1.0.0](https://github.com/NaiiJea/Loser-Launcher/compare/v1.0.0-beta.7...v1.0.0) (2026-12-23)
+
+
+### Features
+
+* add one-click performance preset and improved discord rpc ([#48](https://github.com/NaiiJea/Loser-Launcher/issues/48)) ([7949178](https://github.com/NaiiJea/Loser-Launcher/commit/79491781994fc722dc0a099d46dddb327bc19597))
+* **launch:** add optional quick-connect server per instance ([#43](https://github.com/NaiiJea/Loser-Launcher/issues/43)) ([ae1929c](https://github.com/NaiiJea/Loser-Launcher/commit/ae1929c0d2c920b99470767a92e2efeb3b2a3e2c))
+* **ui:** main-menu home view, hidden TQQ easter egg, and sync Cargo.lock ([#45](https://github.com/NaiiJea/Loser-Launcher/issues/45)) ([34daf44](https://github.com/NaiiJea/Loser-Launcher/commit/34daf44ea9ce298791c10fb890839e3ce63e3b87))
+
+
+### Bug Fixes
+
+* cargo.lock ([#47](https://github.com/NaiiJea/Loser-Launcher/issues/47)) ([ad9fc6f](https://github.com/NaiiJea/Loser-Launcher/commit/ad9fc6f05d5d708145d8eb6e9cdfb7ac04b6cba8))
+* cargo.lock version bump to beta.7 ([#46](https://github.com/NaiiJea/Loser-Launcher/issues/46)) ([fde790c](https://github.com/NaiiJea/Loser-Launcher/commit/fde790c193c558fec19dd340c0fc46fd36a87d76))
+* resolve regressions from pre-1.0 polish audit ([#49](https://github.com/NaiiJea/Loser-Launcher/issues/49)) ([f662724](https://github.com/NaiiJea/Loser-Launcher/commit/f66272489c8d72be938c01a8616b7ff809b27851))
+
+
+### Miscellaneous Chores
+
+* final pre-1.0.0 audit, cleanup, and redaction hardening ([#51](https://github.com/NaiiJea/Loser-Launcher/issues/51)) ([ba92a9c](https://github.com/NaiiJea/Loser-Launcher/commit/ba92a9cd0d279c4104368f5993e0109c62ba97f6))
+
 ## [1.0.0-beta.7](https://github.com/NaiiJea/Loser-Launcher/compare/v1.0.0-beta.6...v1.0.0-beta.7) (2026-12-22)
 
 
