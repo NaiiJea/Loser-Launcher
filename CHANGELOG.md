@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.0](https://github.com/NaiiJea/Loser-Launcher/compare/v1.0.1...v1.1.0) (2026-12-23)
+
+
+### Features
+
+* **ui:** remove public banners and add original launcher looks ([#55](https://github.com/NaiiJea/Loser-Launcher/issues/55)) ([b522bac](https://github.com/NaiiJea/Loser-Launcher/commit/b522bac3c1499bc80d04a6b39254643e8cedacf8))
+
 ## [1.0.1](https://github.com/NaiiJea/Loser-Launcher/compare/v1.0.0...v1.0.1) (2026-12-23)
 
 
