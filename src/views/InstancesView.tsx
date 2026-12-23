@@ -12,8 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { api, formatPlaytime } from '../lib/tauri';
-import { getVersionBanner } from '../lib/versionBanners';
-import { VersionBanner } from '../components/VersionBanner';
+import { getSurfaceToneStyle } from '../lib/looks';
 import type { InstalledMod, Instance, LaunchState } from '../types/launcher';
 
 interface InstancesViewProps {
@@ -237,7 +236,7 @@ export function InstancesView({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pb-2">
               {filtered.map((inst) => {
                 const isSelected = inst.id === selectedInstance?.id;
-                const banner = getVersionBanner(inst.mcVersion);
+                const toneStyle = getSurfaceToneStyle(inst.mcVersion);
                 return (
                   <button
                     key={inst.id}
@@ -246,37 +245,35 @@ export function InstancesView({
                       setConfirmDeleteId(null);
                       onSelect(inst.id);
                     }}
-                    className={`group relative h-[146px] w-full overflow-hidden rounded-[16px] text-left transition-all duration-150 cursor-pointer ${
-                      isSelected
-                        ? 'border border-white/95 shadow-[0_12px_32px_rgba(0,0,0,0.65)] opacity-100'
-                        : 'border border-white/[0.1] opacity-80 hover:opacity-100 hover:border-white/35'
+                    className={`look-card look-version-mesh group relative h-[146px] w-full overflow-hidden text-left transition-all duration-150 cursor-pointer ${
+                      isSelected ? 'look-card-selected opacity-100' : 'opacity-85 hover:opacity-100'
                     }`}
+                    style={toneStyle}
                     aria-pressed={isSelected}
                   >
-                    <VersionBanner
-                      src={banner.src}
-                      fallbackSrc={banner.fallbackSrc}
-                      scrim="none"
-                      className="pointer-events-none absolute inset-0"
-                      imgClassName="transition-transform duration-300 group-hover:scale-105"
-                    />
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none select-none absolute right-3 top-2 text-[44px] font-extrabold leading-none tracking-tighter text-white/[0.045] tabular-nums transition-transform duration-300 group-hover:scale-105"
+                    >
+                      {inst.mcVersion}
+                    </span>
                     <div
                       aria-hidden="true"
                       className="pointer-events-none absolute inset-0"
                       style={{
                         background:
-                          'linear-gradient(180deg, rgba(5,5,5,0.12) 0%, rgba(5,5,5,0.34) 48%, rgba(5,5,5,0.92) 100%)',
+                          'linear-gradient(180deg, rgba(5,5,5,0.04) 0%, rgba(5,5,5,0.28) 54%, rgba(5,5,5,0.72) 100%)',
                       }}
                     />
 
                     {/* Top-left loader pill */}
-                    <span className="absolute left-3 top-3 z-10 rounded-full border border-white/[0.18] bg-black/55 backdrop-blur-md px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-zinc-100">
+                    <span className="look-pill absolute left-3 top-3 z-10 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-zinc-100">
                       {inst.loader}
                     </span>
 
                     {/* Bottom title + compact metadata */}
                     <div className="relative z-10 flex h-full flex-col justify-end p-3.5">
-                      <div className="truncate text-[15px] font-bold tracking-tight text-white drop-shadow-[0_2px_10px_rgba(0,0,0,0.85)]">
+                      <div className="truncate text-[15px] font-bold tracking-tight text-white drop-shadow-[0_2px_10px_rgba(0,0,0,0.65)]">
                         {inst.name}
                       </div>
                       <div className="mt-0.5 flex items-center justify-between gap-2 text-[11px] font-medium text-zinc-300/90 tabular-nums">
@@ -296,7 +293,7 @@ export function InstancesView({
               <button
                 type="button"
                 onClick={onNew}
-                className="group flex h-[146px] w-full flex-col items-center justify-center gap-2 rounded-[16px] border border-dashed border-white/[0.14] bg-white/[0.015] text-zinc-400 transition-all duration-150 hover:border-white/[0.32] hover:bg-white/[0.04] hover:text-white cursor-pointer"
+                className="look-tile group flex h-[146px] w-full flex-col items-center justify-center gap-2 border border-dashed border-white/[0.14] bg-white/[0.015] text-zinc-400 transition-all duration-150 hover:border-white/[0.32] hover:bg-white/[0.04] hover:text-white cursor-pointer"
                 aria-label="Create new profile"
               >
                 <div className="flex h-9 w-9 items-center justify-center rounded-full bg-white/[0.05] text-zinc-300 group-hover:bg-white/[0.1] group-hover:text-white transition-colors">
@@ -310,45 +307,48 @@ export function InstancesView({
       </div>
 
       {/* Right: Sticky preview panel */}
-      <aside className="sticky top-0 flex h-full w-[340px] lg:w-[400px] shrink-0 flex-col overflow-hidden rounded-[18px] border border-white/[0.1] bg-[#0a0a0c]/85 backdrop-blur-xl">
+      <aside className="bento-surface sticky top-0 flex h-full w-[340px] lg:w-[400px] shrink-0 flex-col overflow-hidden">
         {selectedInstance ? (
           (() => {
-            const banner = getVersionBanner(selectedInstance.mcVersion);
+            const toneStyle = getSurfaceToneStyle(selectedInstance.mcVersion);
             return (
               <>
-                {/* Banner Header */}
-                <div className="relative h-[168px] shrink-0 w-full overflow-hidden">
-                  <VersionBanner
-                    src={banner.src}
-                    fallbackSrc={banner.fallbackSrc}
-                    scrim="none"
-                    className="pointer-events-none absolute inset-0"
-                  />
+                {/* CSS Gradient Header */}
+                <div
+                  className="look-version-mesh relative h-[168px] shrink-0 w-full overflow-hidden border-b border-white/[0.08]"
+                  style={toneStyle}
+                >
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none select-none absolute right-4 top-3 text-[72px] font-extrabold leading-none tracking-tighter text-white/[0.05] tabular-nums"
+                  >
+                    {selectedInstance.mcVersion}
+                  </span>
                   <div
                     aria-hidden="true"
                     className="pointer-events-none absolute inset-0"
                     style={{
                       background:
-                        'linear-gradient(180deg, rgba(10,10,12,0.12) 0%, rgba(10,10,12,0.48) 54%, rgba(10,10,12,0.98) 100%)',
+                        'linear-gradient(180deg, rgba(10,10,12,0.06) 0%, rgba(10,10,12,0.34) 56%, rgba(10,10,12,0.72) 100%)',
                     }}
                   />
 
                   <div className="absolute inset-x-5 bottom-4 z-10 min-w-0">
-                    <h2 className="truncate text-2xl font-extrabold tracking-tight text-white drop-shadow-[0_2px_14px_rgba(0,0,0,0.85)]">
+                    <h2 className="truncate text-2xl font-extrabold tracking-tight text-white drop-shadow-[0_2px_14px_rgba(0,0,0,0.65)]">
                       {selectedInstance.name}
                     </h2>
 
                     <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-[0.06em] tabular-nums">
-                      <span className="rounded-full border border-white/[0.2] bg-black/55 backdrop-blur-md px-2.5 py-0.5 text-white">
+                      <span className="look-pill px-2.5 py-0.5 text-white">
                         {selectedInstance.mcVersion}
                       </span>
-                      <span className="rounded-full border border-white/[0.14] bg-black/50 backdrop-blur-md px-2.5 py-0.5 text-zinc-200">
+                      <span className="look-pill px-2.5 py-0.5 text-zinc-200">
                         {selectedInstance.loader}
                       </span>
-                      <span className="rounded-full border border-white/[0.14] bg-black/50 backdrop-blur-md px-2.5 py-0.5 text-zinc-300">
+                      <span className="look-pill px-2.5 py-0.5 text-zinc-300">
                         {selectedInstance.ramMaxMb} MB
                       </span>
-                      <span className="rounded-full border border-white/[0.14] bg-black/50 backdrop-blur-md px-2.5 py-0.5 text-zinc-300">
+                      <span className="look-pill px-2.5 py-0.5 text-zinc-300">
                         {formatPlaytime(selectedInstance.totalPlaytimeSecs)}
                       </span>
                     </div>

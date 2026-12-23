@@ -14,6 +14,7 @@ import { JavaRuntimeSelector } from '../components/JavaRuntimeSelector';
 import { AccountBadge, PlayerAvatar } from '../components/AccountAvatar';
 import { MicrosoftMark } from '../components/MicrosoftLoginModal';
 import { TQQ_ACCENTS, type TqqAccentId } from '../App';
+import { LAUNCHER_LOOKS, type LauncherLookId } from '../lib/looks';
 import type {
   Account,
   DiscordRpcMode,
@@ -32,6 +33,8 @@ interface SettingsViewProps {
   onDiscordRpcStatusChange: (status: DiscordRpcStatus) => void;
   onRefreshDiscordRpcStatus: () => void;
   onNotify: (msg: string, type?: 'info' | 'error') => void;
+  launcherLook: LauncherLookId;
+  onSelectLauncherLook: (id: LauncherLookId) => void;
   tqqEnabled: boolean;
   tqqAccent: TqqAccentId;
   onToggleTqqMode: () => void;
@@ -71,6 +74,8 @@ export function SettingsView({
   onDiscordRpcStatusChange,
   onRefreshDiscordRpcStatus,
   onNotify,
+  launcherLook,
+  onSelectLauncherLook,
   tqqEnabled,
   tqqAccent,
   onToggleTqqMode,
@@ -535,7 +540,83 @@ export function SettingsView({
               Launcher
             </h2>
 
-            <div className="flex items-center justify-between gap-3">
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[12px] font-medium text-zinc-300">
+                  Launcher look
+                </span>
+                <span className="text-[10.5px] text-zinc-500">
+                  Saves automatically
+                </span>
+              </div>
+              <div
+                id="settings-launcher-look"
+                role="radiogroup"
+                aria-label="Launcher look"
+                className="grid grid-cols-1 sm:grid-cols-3 gap-2"
+              >
+                {LAUNCHER_LOOKS.map((look) => {
+                  const active = launcherLook === look.id;
+                  const swatchClass =
+                    look.id === 'frosted'
+                      ? 'rounded-[8px] border border-[#e2eeff]/30 bg-gradient-to-br from-[#2a3f59]/80 via-[#162232]/70 to-[#0d1520] shadow-[inset_0_1px_0_rgba(255,255,255,0.28)]'
+                      : look.id === 'classic'
+                        ? 'rounded-[2px] border border-[#615c53] bg-[#1e1d19] shadow-[inset_1px_1px_0_rgba(255,255,255,0.16),inset_-1px_-1px_0_rgba(0,0,0,0.7)]'
+                        : 'rounded-[6px] border border-white/15 bg-[#0c0c0f] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]';
+                  return (
+                    <button
+                      key={look.id}
+                      id={`settings-look-${look.id}`}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      onClick={() => {
+                        if (look.id !== launcherLook) {
+                          onSelectLauncherLook(look.id);
+                        }
+                      }}
+                      className={`bento-inner flex flex-col items-start gap-2 p-2.5 text-left transition-colors cursor-pointer ${
+                        active
+                          ? 'border-white/45 bg-white/[0.08] text-white'
+                          : 'text-zinc-300 hover:border-white/25 hover:bg-white/[0.05]'
+                      }`}
+                    >
+                      <div className={`relative h-8 w-full overflow-hidden ${swatchClass}`}>
+                        <span
+                          aria-hidden="true"
+                          className={`absolute left-1.5 top-1.5 h-1.5 w-6 ${
+                            look.id === 'classic' ? 'rounded-[1px] bg-[#e7e5e4]' : 'rounded-full bg-white/80'
+                          }`}
+                        />
+                        <span
+                          aria-hidden="true"
+                          className={`absolute bottom-1.5 right-1.5 h-3 w-8 ${
+                            look.id === 'classic'
+                              ? 'rounded-[1px] bg-[#e7e5e4]/90'
+                              : look.id === 'frosted'
+                                ? 'rounded-[4px] bg-[#e6eef8]/80'
+                                : 'rounded-[3px] bg-white/85'
+                          }`}
+                        />
+                      </div>
+                      <div className="min-w-0 w-full">
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span className="truncate text-[11.5px] font-semibold text-zinc-100">
+                            {look.name}
+                          </span>
+                          {active && <Check className="h-3 w-3 shrink-0 text-[#34d399]" />}
+                        </div>
+                        <p className="mt-0.5 line-clamp-2 text-[10px] leading-snug text-zinc-500">
+                          {look.description}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-3 border-t border-white/[0.06] pt-3.5">
               <label
                 htmlFor="settings-threads"
                 className="text-[12px] font-medium text-zinc-300"

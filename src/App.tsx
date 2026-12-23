@@ -12,6 +12,12 @@ import { ConsoleView } from './views/ConsoleView';
 import { SettingsView } from './views/SettingsView';
 import { api, DEFAULT_SETTINGS, formatError } from './lib/tauri';
 import { getJavaMismatchHint } from './lib/javaVersions';
+import {
+  LAUNCHER_LOOKS,
+  readStoredLauncherLook,
+  saveStoredLauncherLook,
+  type LauncherLookId,
+} from './lib/looks';
 import type {
   Account,
   ConsoleLogEvent,
@@ -172,6 +178,7 @@ export function App() {
   const [msError, setMsError] = useState<string | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [quickStarting, setQuickStarting] = useState(false);
+  const [launcherLook, setLauncherLook] = useState<LauncherLookId>(readStoredLauncherLook);
   const [tqqEnabled, setTqqEnabled] = useState<boolean>(readStoredTqqEnabled);
   const [tqqAccent, setTqqAccent] = useState<TqqAccentId>(readStoredTqqAccent);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -205,6 +212,22 @@ export function App() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
+
+  useEffect(() => {
+    document.documentElement.dataset.look = launcherLook;
+  }, [launcherLook]);
+
+  const handleSelectLauncherLook = useCallback(
+    (id: LauncherLookId) => {
+      setLauncherLook(id);
+      saveStoredLauncherLook(id);
+      const option = LAUNCHER_LOOKS.find((look) => look.id === id);
+      if (option) {
+        notify(`Look: ${option.name}`);
+      }
+    },
+    [notify]
+  );
 
   useEffect(() => {
     const root = document.documentElement;
@@ -722,6 +745,8 @@ export function App() {
               }}
               onRefreshDiscordRpcStatus={refreshDiscordRpcStatus}
               onNotify={notify}
+              launcherLook={launcherLook}
+              onSelectLauncherLook={handleSelectLauncherLook}
               tqqEnabled={tqqEnabled}
               tqqAccent={tqqAccent}
               onToggleTqqMode={toggleTqqMode}
@@ -770,6 +795,8 @@ export function App() {
           setMsModalOpen(true);
         }}
         onInstallPack={(pack) => handleInstallPack(pack, true)}
+        launcherLook={launcherLook}
+        onSelectLauncherLook={handleSelectLauncherLook}
         tqqEnabled={tqqEnabled}
         onToggleTqqMode={toggleTqqMode}
       />

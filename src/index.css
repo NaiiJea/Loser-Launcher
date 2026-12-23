@@ -1,35 +1,190 @@
 @import "tailwindcss";
 
 /* ---------------------------------------------------------------------------
- * Monolith — Strict Monochrome Glassmorphism Bento Design System
- * Single unified font family (Inter) with tabular-nums for aligned metrics
+ * Loser Launcher Original Looks Design System
+ * Supports: obsidian ("Obsidian Studio"), frosted ("Frosted Slate"),
+ * classic ("Classic Block"), plus optional TQQ / Quintuplets Mode accents.
+ * Zero image assets required for non-TQQ looks.
  * --------------------------------------------------------------------------- */
-:root {
+:root,
+[data-look="obsidian"] {
   color-scheme: dark;
 
-  --bg-base: #050505;
-  --accent: #f5f5f7;
-  --accent-rgb: 245, 245, 247;
+  --bg-base: #09090b;
+  --accent: #f4f4f5;
+  --accent-rgb: 244, 244, 245;
   --accent-hover: #ffffff;
   --accent-active: #d4d4d8;
-  --accent-fg: #070709;
+  --accent-fg: #09090b;
 
-  --glass-bg: rgba(16, 16, 18, 0.62);
-  --glass-bg-elevated: rgba(12, 12, 14, 0.92);
-  --glass-inner: rgba(255, 255, 255, 0.04);
-  --glass-border: rgba(255, 255, 255, 0.09);
-  --glass-border-hover: rgba(255, 255, 255, 0.24);
-  --glass-border-strong: rgba(255, 255, 255, 0.18);
+  --glass-bg: rgba(17, 17, 20, 0.96);
+  --glass-bg-elevated: rgba(13, 13, 16, 0.98);
+  --glass-inner: rgba(255, 255, 255, 0.03);
+  --glass-border: rgba(255, 255, 255, 0.11);
+  --glass-border-hover: rgba(255, 255, 255, 0.28);
+  --glass-border-strong: rgba(255, 255, 255, 0.22);
 
-  --radius-tile: 18px;
-  --radius-inner: 12px;
-  --radius-btn: 10px;
+  --header-bg: rgba(9, 9, 11, 0.94);
+  --header-border: rgba(255, 255, 255, 0.09);
+
+  --card-bg: #111114;
+  --card-border: rgba(255, 255, 255, 0.1);
+  --card-border-selected: rgba(255, 255, 255, 0.92);
+  --card-shadow: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 8px 24px rgba(0, 0, 0, 0.45);
+  --card-shadow-hover: 0 1px 0 rgba(255, 255, 255, 0.08) inset, 0 12px 28px rgba(0, 0, 0, 0.6);
+
+  --surface-blur: 0px;
+  --surface-saturate: 100%;
+  --surface-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 8px 24px rgba(0, 0, 0, 0.45);
+  --popover-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 20px 50px rgba(0, 0, 0, 0.72);
+
+  --input-bg: rgba(10, 10, 12, 0.92);
+  --input-shadow: none;
+
+  --btn-accent-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.75);
+  --btn-accent-hover-shadow: 0 0 18px rgba(255, 255, 255, 0.16);
+  --btn-ghost-bg: rgba(255, 255, 255, 0.045);
+  --btn-ghost-hover-bg: rgba(255, 255, 255, 0.1);
+  --btn-ghost-shadow: none;
+
+  --pill-bg: rgba(9, 9, 11, 0.8);
+  --pill-border: rgba(255, 255, 255, 0.14);
+
+  --radius-tile: 12px;
+  --radius-inner: 9px;
+  --radius-btn: 8px;
+  --radius-pill: 9999px;
+
+  --tone-a: rgba(161, 161, 170, 0.16);
+  --tone-b: rgba(39, 39, 42, 0.34);
+  --tone-c: rgba(12, 12, 14, 0.8);
+  --tone-line: rgba(255, 255, 255, 0.05);
 
   --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
 
   background-color: var(--bg-base);
   color: #f5f5f7;
   font-family: var(--font-sans);
+}
+
+/* ---------------------------------------------------------------------------
+ * Frosted Slate — translucent panels, subtle blur, soft light edges
+ * --------------------------------------------------------------------------- */
+[data-look="frosted"] {
+  --bg-base: #0b1118;
+  --accent: #e6eef8;
+  --accent-rgb: 230, 238, 248;
+  --accent-hover: #ffffff;
+  --accent-active: #cbd5e1;
+  --accent-fg: #0b1220;
+
+  --glass-bg: rgba(22, 31, 44, 0.48);
+  --glass-bg-elevated: rgba(15, 23, 34, 0.82);
+  --glass-inner: rgba(226, 238, 255, 0.06);
+  --glass-border: rgba(226, 238, 255, 0.14);
+  --glass-border-hover: rgba(226, 238, 255, 0.3);
+  --glass-border-strong: rgba(226, 238, 255, 0.24);
+
+  --header-bg: rgba(11, 17, 24, 0.56);
+  --header-border: rgba(226, 238, 255, 0.12);
+
+  --card-bg: rgba(22, 32, 46, 0.44);
+  --card-border: rgba(226, 238, 255, 0.13);
+  --card-border-selected: rgba(241, 245, 249, 0.72);
+  --card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 12px 32px rgba(4, 9, 16, 0.44);
+  --card-shadow-hover: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 16px 38px rgba(4, 9, 16, 0.56);
+
+  --surface-blur: 24px;
+  --surface-saturate: 135%;
+  --surface-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 14px 36px rgba(4, 9, 16, 0.48);
+  --popover-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 24px 60px rgba(3, 7, 14, 0.68);
+
+  --input-bg: rgba(12, 19, 28, 0.56);
+  --input-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+
+  --btn-accent-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85), 0 6px 20px rgba(148, 163, 184, 0.18);
+  --btn-accent-hover-shadow: 0 0 24px rgba(226, 238, 255, 0.28);
+  --btn-ghost-bg: rgba(226, 238, 255, 0.07);
+  --btn-ghost-hover-bg: rgba(226, 238, 255, 0.14);
+  --btn-ghost-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+
+  --pill-bg: rgba(15, 23, 34, 0.52);
+  --pill-border: rgba(226, 238, 255, 0.2);
+
+  --radius-tile: 18px;
+  --radius-inner: 12px;
+  --radius-btn: 11px;
+  --radius-pill: 9999px;
+}
+
+/* ---------------------------------------------------------------------------
+ * Classic Block — sharp corners, retro framing, clear button hierarchy
+ * --------------------------------------------------------------------------- */
+[data-look="classic"] {
+  --bg-base: #121210;
+  --accent: #e7e5e4;
+  --accent-rgb: 231, 229, 228;
+  --accent-hover: #fafaf9;
+  --accent-active: #c8c4be;
+  --accent-fg: #141311;
+
+  --glass-bg: #1d1c19;
+  --glass-bg-elevated: #24221e;
+  --glass-inner: #151412;
+  --glass-border: #3f3c36;
+  --glass-border-hover: #706b60;
+  --glass-border-strong: #57534a;
+
+  --header-bg: #181714;
+  --header-border: #3f3c36;
+
+  --card-bg: #1f1e1a;
+  --card-border: #3f3c36;
+  --card-border-selected: #e7e5e4;
+  --card-shadow:
+    inset 1px 1px 0 rgba(255, 255, 255, 0.1),
+    inset -1px -1px 0 rgba(0, 0, 0, 0.65),
+    0 3px 0 rgba(0, 0, 0, 0.5);
+  --card-shadow-hover:
+    inset 1px 1px 0 rgba(255, 255, 255, 0.16),
+    inset -1px -1px 0 rgba(0, 0, 0, 0.72),
+    0 4px 0 rgba(0, 0, 0, 0.58);
+
+  --surface-blur: 0px;
+  --surface-saturate: 100%;
+  --surface-shadow:
+    inset 1px 1px 0 rgba(255, 255, 255, 0.11),
+    inset -1px -1px 0 rgba(0, 0, 0, 0.62),
+    0 4px 0 rgba(0, 0, 0, 0.45);
+  --popover-shadow:
+    inset 1px 1px 0 rgba(255, 255, 255, 0.14),
+    inset -2px -2px 0 rgba(0, 0, 0, 0.72),
+    0 14px 34px rgba(0, 0, 0, 0.72);
+
+  --input-bg: #100f0d;
+  --input-shadow: inset 1px 1px 0 rgba(0, 0, 0, 0.7), inset -1px -1px 0 rgba(255, 255, 255, 0.06);
+
+  --btn-accent-shadow:
+    inset 1px 1px 0 rgba(255, 255, 255, 0.9),
+    inset -2px -2px 0 rgba(0, 0, 0, 0.28),
+    0 2px 0 rgba(0, 0, 0, 0.6);
+  --btn-accent-hover-shadow:
+    inset 1px 1px 0 rgba(255, 255, 255, 1),
+    inset -2px -2px 0 rgba(0, 0, 0, 0.22),
+    0 2px 0 rgba(0, 0, 0, 0.68);
+  --btn-ghost-bg: #292722;
+  --btn-ghost-hover-bg: #35322c;
+  --btn-ghost-shadow:
+    inset 1px 1px 0 rgba(255, 255, 255, 0.1),
+    inset -1px -1px 0 rgba(0, 0, 0, 0.55);
+
+  --pill-bg: #161513;
+  --pill-border: #4a463f;
+
+  --radius-tile: 2px;
+  --radius-inner: 2px;
+  --radius-btn: 2px;
+  --radius-pill: 2px;
 }
 
 html,
@@ -50,7 +205,7 @@ select {
 }
 
 ::selection {
-  background: rgba(255, 255, 255, 0.22);
+  background: rgba(var(--accent-rgb), 0.24);
   color: #ffffff;
 }
 
@@ -61,40 +216,196 @@ select {
 }
 
 /* ---------------------------------------------------------------------------
- * Monochrome Architectural Dot-Grid + Soft Top Vignette Backdrop
+ * Look-Adaptive Full-Window Backdrops (pure CSS, zero image assets)
  * --------------------------------------------------------------------------- */
 .bento-backdrop {
   background-color: var(--bg-base);
   background-image:
-    radial-gradient(80% 44% at 50% 0%, rgba(255, 255, 255, 0.045) 0%, transparent 72%),
-    radial-gradient(rgba(255, 255, 255, 0.045) 1px, transparent 1px);
-  background-size: 100% 100%, 20px 20px;
+    radial-gradient(75% 42% at 50% 0%, rgba(255, 255, 255, 0.038) 0%, transparent 72%),
+    linear-gradient(rgba(255, 255, 255, 0.022) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.022) 1px, transparent 1px);
+  background-size: 100% 100%, 40px 40px, 40px 40px;
+}
+
+[data-look="frosted"] .bento-backdrop {
+  background-color: var(--bg-base);
+  background-image:
+    radial-gradient(62% 56% at 14% 12%, rgba(96, 136, 184, 0.26) 0%, transparent 70%),
+    radial-gradient(52% 48% at 86% 20%, rgba(120, 148, 178, 0.19) 0%, transparent 68%),
+    radial-gradient(60% 52% at 68% 92%, rgba(56, 82, 112, 0.28) 0%, transparent 72%),
+    linear-gradient(160deg, #0c131c 0%, #090e15 55%, #0e1621 100%);
+  background-size: 100% 100%;
+}
+
+[data-look="classic"] .bento-backdrop {
+  background-color: var(--bg-base);
+  background-image:
+    repeating-linear-gradient(
+      0deg,
+      rgba(255, 255, 255, 0.018) 0px,
+      rgba(255, 255, 255, 0.018) 1px,
+      transparent 1px,
+      transparent 24px
+    ),
+    repeating-linear-gradient(
+      90deg,
+      rgba(255, 255, 255, 0.018) 0px,
+      rgba(255, 255, 255, 0.018) 1px,
+      transparent 1px,
+      transparent 24px
+    ),
+    radial-gradient(80% 55% at 50% 0%, rgba(214, 206, 194, 0.05) 0%, transparent 70%);
+  background-size: 24px 24px, 24px 24px, 100% 100%;
 }
 
 /* ---------------------------------------------------------------------------
- * Smoked Glass Bento Surface Primitives
+ * Look-Adaptive Procedural Hero & Card Surfaces (replaces banner images)
+ * --------------------------------------------------------------------------- */
+.look-hero-bg {
+  background-color: var(--bg-base);
+  background-image:
+    radial-gradient(72% 68% at 78% 26%, var(--tone-a) 0%, transparent 66%),
+    radial-gradient(58% 60% at 18% 82%, var(--tone-b) 0%, transparent 72%),
+    linear-gradient(to right, var(--tone-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--tone-line) 1px, transparent 1px),
+    linear-gradient(150deg, #0c0c0f 0%, #09090b 52%, #111114 100%);
+  background-size: 100% 100%, 100% 100%, 48px 48px, 48px 48px, 100% 100%;
+}
+
+[data-look="frosted"] .look-hero-bg {
+  background-image:
+    radial-gradient(64% 64% at 74% 22%, rgba(148, 184, 224, 0.28) 0%, transparent 66%),
+    radial-gradient(58% 58% at 88% 76%, var(--tone-a) 0%, transparent 68%),
+    radial-gradient(52% 52% at 22% 14%, rgba(100, 128, 168, 0.22) 0%, transparent 70%),
+    linear-gradient(135deg, #0d1520 0%, #0b1118 48%, #131f2e 100%);
+  background-size: 100% 100%;
+}
+
+[data-look="classic"] .look-hero-bg {
+  background-image:
+    radial-gradient(65% 60% at 78% 28%, var(--tone-a) 0%, transparent 65%),
+    repeating-linear-gradient(
+      0deg,
+      rgba(255, 255, 255, 0.024) 0px,
+      rgba(255, 255, 255, 0.024) 1px,
+      transparent 1px,
+      transparent 32px
+    ),
+    repeating-linear-gradient(
+      90deg,
+      rgba(255, 255, 255, 0.024) 0px,
+      rgba(255, 255, 255, 0.024) 1px,
+      transparent 1px,
+      transparent 32px
+    ),
+    linear-gradient(180deg, #1b1a17 0%, #121210 100%);
+  background-size: 100% 100%, 32px 32px, 32px 32px, 100% 100%;
+}
+
+.look-version-mesh {
+  background-color: var(--card-bg);
+  background-image:
+    radial-gradient(95% 85% at 88% 12%, var(--tone-a) 0%, transparent 62%),
+    radial-gradient(85% 75% at 14% 92%, var(--tone-b) 0%, transparent 68%),
+    linear-gradient(to right, var(--tone-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--tone-line) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 28px 28px, 28px 28px;
+}
+
+[data-look="frosted"] .look-version-mesh {
+  background-image:
+    radial-gradient(90% 80% at 84% 16%, var(--tone-a) 0%, transparent 60%),
+    radial-gradient(80% 70% at 18% 86%, rgba(148, 184, 224, 0.16) 0%, transparent 68%),
+    linear-gradient(145deg, rgba(255, 255, 255, 0.08) 0%, rgba(255, 255, 255, 0.01) 52%, rgba(10, 18, 28, 0.24) 100%);
+  background-size: 100% 100%;
+}
+
+[data-look="classic"] .look-version-mesh {
+  background-image:
+    radial-gradient(85% 75% at 85% 15%, var(--tone-a) 0%, transparent 62%),
+    repeating-linear-gradient(
+      0deg,
+      rgba(255, 255, 255, 0.025) 0px,
+      rgba(255, 255, 255, 0.025) 1px,
+      transparent 1px,
+      transparent 16px
+    ),
+    repeating-linear-gradient(
+      90deg,
+      rgba(255, 255, 255, 0.025) 0px,
+      rgba(255, 255, 255, 0.025) 1px,
+      transparent 1px,
+      transparent 16px
+    ),
+    linear-gradient(180deg, #24221e 0%, #191815 100%);
+  background-size: 100% 100%, 16px 16px, 16px 16px, 100% 100%;
+}
+
+/* ---------------------------------------------------------------------------
+ * Header, Card, Tile & Pill Helpers
+ * --------------------------------------------------------------------------- */
+.look-header {
+  background: var(--header-bg);
+  border-bottom: 1px solid var(--header-border);
+  backdrop-filter: blur(var(--surface-blur)) saturate(var(--surface-saturate));
+  -webkit-backdrop-filter: blur(var(--surface-blur)) saturate(var(--surface-saturate));
+}
+
+.look-card {
+  background: var(--card-bg);
+  border: 1px solid var(--card-border);
+  border-radius: var(--radius-tile);
+  box-shadow: var(--card-shadow);
+  backdrop-filter: blur(var(--surface-blur)) saturate(var(--surface-saturate));
+  -webkit-backdrop-filter: blur(var(--surface-blur)) saturate(var(--surface-saturate));
+}
+
+.look-card:hover {
+  border-color: var(--glass-border-hover);
+  box-shadow: var(--card-shadow-hover);
+}
+
+.look-card-selected {
+  border-color: var(--card-border-selected);
+  box-shadow: var(--card-shadow-hover);
+}
+
+.look-pill {
+  background: var(--pill-bg);
+  border: 1px solid var(--pill-border);
+  border-radius: var(--radius-pill);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.look-tile {
+  border-radius: var(--radius-tile);
+}
+
+.look-control {
+  border-radius: var(--radius-btn);
+}
+
+/* ---------------------------------------------------------------------------
+ * Surface Primitives (used by BentoCard, Popovers, Inputs, Buttons)
  * --------------------------------------------------------------------------- */
 .bento-surface {
   background: var(--glass-bg);
-  backdrop-filter: blur(22px) saturate(110%);
-  -webkit-backdrop-filter: blur(22px) saturate(110%);
+  backdrop-filter: blur(var(--surface-blur)) saturate(var(--surface-saturate));
+  -webkit-backdrop-filter: blur(var(--surface-blur)) saturate(var(--surface-saturate));
   border: 1px solid var(--glass-border);
   border-radius: var(--radius-tile);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.08),
-    0 12px 32px rgba(0, 0, 0, 0.45);
-  transition: border-color 140ms ease;
+  box-shadow: var(--surface-shadow);
+  transition: border-color 140ms ease, background-color 180ms ease, box-shadow 180ms ease;
 }
 
 .bento-popover {
   background: var(--glass-bg-elevated);
-  backdrop-filter: blur(26px) saturate(115%);
-  -webkit-backdrop-filter: blur(26px) saturate(115%);
+  backdrop-filter: blur(var(--surface-blur)) saturate(var(--surface-saturate));
+  -webkit-backdrop-filter: blur(var(--surface-blur)) saturate(var(--surface-saturate));
   border: 1px solid var(--glass-border-strong);
   border-radius: var(--radius-tile);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.1),
-    0 24px 60px rgba(0, 0, 0, 0.72);
+  box-shadow: var(--popover-shadow);
 }
 
 .bento-inner {
@@ -103,34 +414,32 @@ select {
   border-radius: var(--radius-inner);
 }
 
-/* ---------------------------------------------------------------------------
- * Inputs, Monochrome Buttons & Pills
- * --------------------------------------------------------------------------- */
 .bento-input {
-  background: rgba(8, 8, 10, 0.7);
+  background: var(--input-bg);
   border: 1px solid var(--glass-border);
   border-radius: var(--radius-inner);
+  box-shadow: var(--input-shadow);
   color: #f5f5f7;
   transition: border-color 140ms ease, background-color 140ms ease;
 }
 
 .bento-input:focus {
   outline: none;
-  border-color: rgba(255, 255, 255, 0.34);
-  background: rgba(10, 10, 12, 0.92);
+  border-color: var(--glass-border-hover);
+  background: var(--glass-bg-elevated);
 }
 
 .bento-btn-accent {
   background: var(--accent);
   color: var(--accent-fg);
   border-radius: var(--radius-btn);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  box-shadow: var(--btn-accent-shadow);
   transition: background-color 120ms ease, box-shadow 140ms ease, transform 80ms ease;
 }
 
 .bento-btn-accent:hover:not(:disabled) {
   background: var(--accent-hover);
-  box-shadow: 0 0 22px rgba(255, 255, 255, 0.22);
+  box-shadow: var(--btn-accent-hover-shadow);
 }
 
 .bento-btn-accent:active:not(:disabled) {
@@ -138,40 +447,48 @@ select {
   transform: translateY(1px);
 }
 
+[data-look="classic"] .bento-btn-accent:active:not(:disabled) {
+  box-shadow:
+    inset 1px 1px 0 rgba(0, 0, 0, 0.3),
+    inset -1px -1px 0 rgba(255, 255, 255, 0.5);
+}
+
 .bento-btn-ghost {
-  background: rgba(255, 255, 255, 0.05);
+  background: var(--btn-ghost-bg);
   border: 1px solid var(--glass-border);
   border-radius: var(--radius-btn);
+  box-shadow: var(--btn-ghost-shadow);
   color: #e4e4e7;
   transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
 }
 
 .bento-btn-ghost:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.1);
+  background: var(--btn-ghost-hover-bg);
   border-color: var(--glass-border-hover);
   color: #ffffff;
 }
 
 .bento-pill-accent {
-  background: rgba(255, 255, 255, 0.1);
-  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(var(--accent-rgb), 0.12);
+  border: 1px solid rgba(var(--accent-rgb), 0.3);
+  border-radius: var(--radius-pill);
   color: #ffffff;
 }
 
 .bento-progress-fill {
-  background: rgba(255, 255, 255, 0.18);
-  border-right: 1px solid rgba(255, 255, 255, 0.75);
+  background: rgba(var(--accent-rgb), 0.18);
+  border-right: 1px solid rgba(var(--accent-rgb), 0.78);
   transition: width 180ms ease-out;
 }
 
 /* ---------------------------------------------------------------------------
- * Monochrome Range Sliders & Scrollbars
+ * Range Sliders & Scrollbars
  * --------------------------------------------------------------------------- */
 input[type="range"].bento-slider {
   -webkit-appearance: none;
   appearance: none;
   height: 4px;
-  border-radius: 9999px;
+  border-radius: var(--radius-pill);
   background: rgba(255, 255, 255, 0.16);
   outline: none;
 }
@@ -181,24 +498,24 @@ input[type="range"].bento-slider::-webkit-slider-thumb {
   appearance: none;
   width: 13px;
   height: 13px;
-  border-radius: 9999px;
-  background: #f5f5f7;
-  border: 2px solid #050505;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  border: 2px solid var(--bg-base);
   cursor: pointer;
   transition: transform 120ms ease, background-color 120ms ease;
 }
 
 input[type="range"].bento-slider::-webkit-slider-thumb:hover {
   transform: scale(1.15);
-  background: #ffffff;
+  background: var(--accent-hover);
 }
 
 input[type="range"].bento-slider::-moz-range-thumb {
   width: 13px;
   height: 13px;
-  border-radius: 9999px;
-  background: #f5f5f7;
-  border: 2px solid #050505;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  border: 2px solid var(--bg-base);
   cursor: pointer;
 }
 
@@ -213,7 +530,7 @@ input[type="range"].bento-slider::-moz-range-thumb {
 
 ::-webkit-scrollbar-thumb {
   background: rgba(255, 255, 255, 0.14);
-  border-radius: 9999px;
+  border-radius: var(--radius-pill);
 }
 
 ::-webkit-scrollbar-thumb:hover {

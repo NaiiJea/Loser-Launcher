@@ -84,9 +84,7 @@ export function TitleBar({
     <header
       data-tauri-drag-region
       className={`fixed inset-x-0 top-0 z-40 flex h-14 items-center justify-between gap-4 px-5 select-none transition-colors duration-200 ${
-        isHome
-          ? 'bg-transparent'
-          : 'bg-[#050505]/75 backdrop-blur-xl border-b border-white/[0.06]'
+        isHome ? 'bg-transparent' : 'look-header'
       }`}
     >
       {/* Left: Custom LL monogram + LOSER wordmark + subtle live activity pill */}
