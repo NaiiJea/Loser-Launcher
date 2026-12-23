@@ -931,13 +931,23 @@ pub async fn install_modrinth_mod(
     state: State<'_, AppState>,
     instance_id: String,
     project_id: String,
+    mc_version_override: Option<String>,
+    loader_override: Option<String>,
 ) -> LauncherResult<InstalledMod> {
     let inst = state.instances.get(&instance_id)?;
+    let target_mc = mc_version_override
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or(&inst.mc_version);
+    let target_loader = loader_override
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or_else(|| inst.loader.as_str());
     install_mod_to_instance(
         &state.http,
         &project_id,
-        &inst.mc_version,
-        inst.loader.as_str(),
+        target_mc,
+        target_loader,
         Path::new(&inst.game_dir),
     )
     .await

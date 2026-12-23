@@ -1077,4 +1077,36 @@ mod tests {
             assert!(resolved.classpath_path.is_none());
         }
     }
+
+    #[test]
+    fn loader_gson_2_10_1_overrides_vanilla_2_2_4() {
+        let mut patch = crate::core::loaders::LoaderProfilePatch::default();
+        crate::core::loaders::ensure_ornithe_gson_override(&mut patch);
+        let loader_lib_keys: HashSet<String> = patch
+            .libraries
+            .iter()
+            .filter_map(|lib| maven_artifact_key(&lib.name))
+            .collect();
+
+        let lib = json!({ "name": "com.google.code.gson:gson:2.2.4" });
+        let overridden = lib
+            .get("name")
+            .and_then(|v| v.as_str())
+            .and_then(maven_artifact_key)
+            .map(|k| loader_lib_keys.contains(&k))
+            .unwrap_or(false);
+        assert!(overridden, "expected gson:2.2.4 to be overridden by loader");
+
+        let resolved = resolve_library_entry(
+            &lib,
+            Path::new("/libs"),
+            "windows",
+            "x86_64",
+            "64",
+            overridden,
+        )
+        .expect("library entry should evaluate");
+        assert!(resolved.artifact_task.is_none());
+        assert!(resolved.classpath_path.is_none());
+    }
 }

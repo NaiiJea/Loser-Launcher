@@ -12,6 +12,7 @@ const ORNITHE_LOG4J_COORDS: [&str; 2] = [
     "org.apache.logging.log4j:log4j-api:2.17.1",
     "org.apache.logging.log4j:log4j-core:2.17.1",
 ];
+const ORNITHE_GSON_COORD: &str = "com.google.code.gson:gson:2.10.1";
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 pub enum ModLoaderKind {
@@ -306,6 +307,32 @@ pub fn ensure_ornithe_log4j_overrides(patch: &mut LoaderProfilePatch) {
     }
 }
 
+/// Ensure Ornithe profiles include Gson 2.10.1 so `maven_artifact_key` deduplication
+/// cleanly overrides vanilla 1.8.9's `com.google.code.gson:gson:2.2.4`, avoiding
+/// `NoSuchMethodError` on `JsonParser.parseReader` / `JsonParser.parseString`.
+pub fn ensure_ornithe_gson_override(patch: &mut LoaderProfilePatch) {
+    let existing: HashSet<String> = patch
+        .libraries
+        .iter()
+        .filter_map(|lib| maven_artifact_key(&lib.name))
+        .collect();
+
+    let Some(key) = maven_artifact_key(ORNITHE_GSON_COORD) else {
+        return;
+    };
+    if existing.contains(&key) {
+        return;
+    }
+    if let Ok(rel_path) = maven_coord_to_path(ORNITHE_GSON_COORD) {
+        patch.libraries.push(LoaderLibrary {
+            name: ORNITHE_GSON_COORD.to_string(),
+            url: format!("{MAVEN_CENTRAL_BASE}/{rel_path}"),
+            path: rel_path,
+            sha1: None,
+        });
+    }
+}
+
 /// Generate Ornithe Meta API game version candidates.
 /// Legacy versions such as `1.8.9` are split into client/server variants (`1.8.9-client`).
 pub fn ornithe_game_version_candidates(mc_version: &str) -> Vec<String> {
@@ -427,6 +454,7 @@ impl ModLoader for OrnitheLoader {
                 let mut patch =
                     parse_fabric_style_profile(&profile, "https://maven.ornithemc.net/releases/")?;
                 ensure_ornithe_log4j_overrides(&mut patch);
+                ensure_ornithe_gson_override(&mut patch);
                 return Ok(patch);
             }
         }
@@ -535,5 +563,25 @@ mod tests {
         // Calling again must not duplicate either artifact.
         ensure_ornithe_log4j_overrides(&mut patch);
         assert_eq!(patch.libraries.len(), 2);
+    }
+
+    #[test]
+    fn ornithe_profile_adds_gson_2_10_1_without_duplicating() {
+        let mut patch = LoaderProfilePatch::default();
+        ensure_ornithe_gson_override(&mut patch);
+        assert_eq!(patch.libraries.len(), 1);
+        assert_eq!(patch.libraries[0].name, "com.google.code.gson:gson:2.10.1");
+        assert_eq!(
+            patch.libraries[0].path,
+            "com/google/code/gson/gson/2.10.1/gson-2.10.1.jar"
+        );
+        assert_eq!(
+            patch.libraries[0].url,
+            "https://repo1.maven.org/maven2/com/google/code/gson/gson/2.10.1/gson-2.10.1.jar"
+        );
+
+        // Calling again must not duplicate the artifact.
+        ensure_ornithe_gson_override(&mut patch);
+        assert_eq!(patch.libraries.len(), 1);
     }
 }

@@ -306,6 +306,7 @@ const FALLBACK_MODS: ModrinthModHit[] = [
     downloads: 94210000,
     iconUrl: null,
     categories: ['optimization', 'fabric'],
+    versions: ['1.21.4', '1.21.1', '1.20.4'],
     latestVersion: '0.6.5',
   },
   {
@@ -317,6 +318,7 @@ const FALLBACK_MODS: ModrinthModHit[] = [
     downloads: 52180000,
     iconUrl: null,
     categories: ['optimization', 'fabric'],
+    versions: ['1.21.4', '1.21.1', '1.20.4'],
     latestVersion: '0.14.7',
   },
   {
@@ -328,6 +330,7 @@ const FALLBACK_MODS: ModrinthModHit[] = [
     downloads: 138400000,
     iconUrl: null,
     categories: ['library', 'fabric'],
+    versions: ['1.21.4', '1.21.1', '1.20.4', '1.19.4'],
     latestVersion: '0.114.0',
   },
   {
@@ -339,6 +342,7 @@ const FALLBACK_MODS: ModrinthModHit[] = [
     downloads: 46300000,
     iconUrl: null,
     categories: ['optimization', 'fabric'],
+    versions: ['1.21.4', '1.21.1', '1.20.4'],
     latestVersion: '7.0.2',
   },
   {
@@ -350,6 +354,7 @@ const FALLBACK_MODS: ModrinthModHit[] = [
     downloads: 61800000,
     iconUrl: null,
     categories: ['optimization', 'decoration'],
+    versions: ['1.21.4', '1.21.1', '1.20.4'],
     latestVersion: '1.8.4',
   },
   {
@@ -361,6 +366,7 @@ const FALLBACK_MODS: ModrinthModHit[] = [
     downloads: 49200000,
     iconUrl: null,
     categories: ['utility', 'fabric'],
+    versions: ['1.21.4', '1.21.1', '1.20.4'],
     latestVersion: '13.0.1',
   },
 ];
@@ -1076,6 +1082,7 @@ export const api = {
           downloads: Number(h.downloads ?? 0),
           iconUrl: (h.icon_url as string | null) ?? null,
           categories: Array.isArray(h.categories) ? (h.categories as string[]) : [],
+          versions: Array.isArray(h.versions) ? (h.versions as string[]) : [],
           latestVersion: (h.latest_version as string | null) ?? null,
         })),
         totalHits: Number(data.total_hits ?? 0),
@@ -1094,9 +1101,18 @@ export const api = {
     }
   },
 
-  async installModrinthMod(instanceId: string, projectId: string): Promise<InstalledMod> {
+  async installModrinthMod(
+    instanceId: string,
+    projectId: string,
+    overrides?: { mcVersion?: string; loader?: string }
+  ): Promise<InstalledMod> {
     if (isTauriRuntime()) {
-      return invoke<InstalledMod>('install_modrinth_mod', { instanceId, projectId });
+      return invoke<InstalledMod>('install_modrinth_mod', {
+        instanceId,
+        projectId,
+        mcVersionOverride: overrides?.mcVersion ?? null,
+        loaderOverride: overrides?.loader ?? null,
+      });
     }
     const mods = loadMockMods();
     const list = mods[instanceId] ?? [];
