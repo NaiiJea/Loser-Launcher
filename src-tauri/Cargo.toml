@@ -1,6 +1,6 @@
 [package]
 name = "loser-launcher"
-version = "1.0.0-beta.7"
+version = "1.0.0"
 description = "Fast, lightweight, cross-platform Minecraft: Java Edition launcher"
 authors = ["Loser Launcher Contributors"]
 license = "GPL-3.0-only"

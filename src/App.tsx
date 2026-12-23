@@ -11,6 +11,7 @@ import { ModBrowserView } from './views/ModBrowserView';
 import { ConsoleView } from './views/ConsoleView';
 import { SettingsView } from './views/SettingsView';
 import { api, DEFAULT_SETTINGS, formatError } from './lib/tauri';
+import { getJavaMismatchHint } from './lib/javaVersions';
 import type {
   Account,
   ConsoleLogEvent,
@@ -18,6 +19,7 @@ import type {
   DiscordRpcStatus,
   DownloadProgressEvent,
   Instance,
+  JavaInstallation,
   LauncherSettings,
   LaunchState,
   NavTab,
@@ -149,6 +151,7 @@ export function App() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [settings, setSettings] = useState<LauncherSettings>(DEFAULT_SETTINGS);
+  const [javaRuntimes, setJavaRuntimes] = useState<JavaInstallation[]>([]);
   const [discordRpcStatus, setDiscordRpcStatus] = useState<DiscordRpcStatus | null>(null);
   const [packs, setPacks] = useState<SignaturePack[]>([]);
   const [installingPackIds, setInstallingPackIds] = useState<Set<string>>(new Set());
@@ -375,9 +378,29 @@ export function App() {
     };
   }, [refreshInstances, refreshAccounts, notify]);
 
+  useEffect(() => {
+    let active = true;
+    api
+      .detectJavaInstallations()
+      .then((list) => {
+        if (active) setJavaRuntimes(list);
+      })
+      .catch(() => {
+        if (active) setJavaRuntimes([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [settings.javaPathOverride]);
+
   const selectedInstance = useMemo(
     () => instances.find((i) => i.id === selectedId) ?? pickMostRecentlyPlayed(instances),
     [instances, selectedId]
+  );
+
+  const selectedJavaMismatch = useMemo(
+    () => getJavaMismatchHint(selectedInstance, settings.javaPathOverride, javaRuntimes),
+    [selectedInstance, settings.javaPathOverride, javaRuntimes]
   );
 
   const activeAccount = useMemo(
@@ -614,6 +637,7 @@ export function App() {
             downloadProgress={downloadProgress}
             onNavigate={setActiveTab}
             tqqEnabled={tqqEnabled}
+            javaMismatchHint={selectedJavaMismatch}
           />
         )}
 
