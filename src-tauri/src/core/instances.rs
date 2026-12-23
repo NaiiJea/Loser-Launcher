@@ -35,6 +35,8 @@ pub struct Instance {
     pub java_major_override: Option<u32>,
     #[serde(default)]
     pub java_path_override: Option<String>,
+    #[serde(default)]
+    pub quick_connect_server: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -55,6 +57,8 @@ pub struct CreateInstanceRequest {
     pub java_major_override: Option<u32>,
     #[serde(default)]
     pub java_path_override: Option<String>,
+    #[serde(default)]
+    pub quick_connect_server: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -72,6 +76,8 @@ pub struct UpdateInstanceRequest {
     pub height: Option<u32>,
     #[serde(default)]
     pub java_path_override: Option<String>,
+    #[serde(default)]
+    pub quick_connect_server: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -201,6 +207,10 @@ impl InstanceManager {
                 .java_path_override
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty()),
+            quick_connect_server: req
+                .quick_connect_server
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty()),
         };
 
         let _guard = self.io_lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -250,6 +260,10 @@ impl InstanceManager {
         target.height = req.height.filter(|&v| v > 0);
         target.java_path_override = req
             .java_path_override
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        target.quick_connect_server = req
+            .quick_connect_server
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
         target.mod_count = count_mods_in_dir(Path::new(&target.game_dir));
@@ -442,10 +456,15 @@ mod tests {
                 signature_pack_id: None,
                 java_major_override: None,
                 java_path_override: None,
+                quick_connect_server: Some("  play.example.com:25565  ".into()),
             })
             .unwrap();
 
         assert!(Path::new(&created.game_dir).join("mods").exists());
+        assert_eq!(
+            created.quick_connect_server.as_deref(),
+            Some("play.example.com:25565")
+        );
         assert_eq!(mgr.list().unwrap().len(), 1);
 
         let updated = mgr
@@ -461,11 +480,13 @@ mod tests {
                 width: None,
                 height: None,
                 java_path_override: Some("  /usr/bin/java  ".into()),
+                quick_connect_server: Some("   ".into()),
             })
             .unwrap();
         assert_eq!(updated.name, "Renamed Fabric");
         assert_eq!(updated.ram_max_mb, 6144);
         assert_eq!(updated.java_path_override.as_deref(), Some("/usr/bin/java"));
+        assert_eq!(updated.quick_connect_server, None);
 
         // Reject empty mc_version on update
         assert!(mgr
@@ -481,6 +502,7 @@ mod tests {
                 width: None,
                 height: None,
                 java_path_override: None,
+                quick_connect_server: None,
             })
             .is_err());
 

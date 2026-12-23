@@ -5,6 +5,7 @@ import {
   LayoutGrid,
   Play,
   Plus,
+  Server,
   SlidersHorizontal,
   Square,
 } from 'lucide-react';
@@ -166,7 +167,7 @@ export function HomeView({
                 {selectedInstance.mcVersion} · {selectedInstance.loader} · {selectedInstance.ramMaxMb} MB
               </p>
 
-              <div className="mt-7 flex items-center gap-2.5">
+              <div className="mt-7 flex flex-wrap items-center gap-2.5">
                 {isDownloading ? (
                   <div className="relative flex h-11 min-w-[200px] items-center justify-between gap-4 overflow-hidden rounded-[12px] border border-white/30 bg-black/55 backdrop-blur-md px-5">
                     <div
@@ -196,10 +197,24 @@ export function HomeView({
                     type="button"
                     disabled={isBusy}
                     onClick={() => onLaunch(selectedInstance.id)}
+                    title={
+                      selectedInstance.quickConnectServer
+                        ? `Quick-connect to ${selectedInstance.quickConnectServer}`
+                        : undefined
+                    }
                     className="bento-btn-accent inline-flex h-11 items-center justify-center gap-2.5 rounded-[12px] px-8 text-[13.5px] font-bold tracking-[0.04em] disabled:opacity-45 cursor-pointer"
                   >
                     <Play className="h-4 w-4 fill-current" />
                     Launch
+                    {selectedInstance.quickConnectServer && (
+                      <span
+                        className="inline-flex max-w-[140px] items-center gap-1 rounded-[6px] bg-black/15 px-1.5 py-0.5 font-mono-code text-[10px] font-semibold tracking-normal"
+                        aria-label={`Auto-joins ${selectedInstance.quickConnectServer}`}
+                      >
+                        <Server className="h-2.5 w-2.5 shrink-0" />
+                        <span className="truncate">{selectedInstance.quickConnectServer}</span>
+                      </span>
+                    )}
                   </button>
                 )}
 
