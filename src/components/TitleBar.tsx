@@ -10,7 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../lib/tauri';
-import { AccountBadge, PlayerAvatar } from './Sidebar';
+import { AccountBadge, PlayerAvatar } from './AccountAvatar';
 import type {
   Account,
   DownloadProgressEvent,

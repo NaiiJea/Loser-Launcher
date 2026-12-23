@@ -687,7 +687,10 @@ mod tests {
             "n1",
         ))
         .unwrap();
-        assert_eq!(launcher_detailed["args"]["activity"]["details"], "In Launcher");
+        assert_eq!(
+            launcher_detailed["args"]["activity"]["details"],
+            "In Launcher"
+        );
         assert_eq!(
             launcher_detailed["args"]["activity"]["state"],
             "Browsing profiles"
@@ -703,7 +706,10 @@ mod tests {
             "n2",
         ))
         .unwrap();
-        assert_eq!(launcher_minimal["args"]["activity"]["details"], "In Launcher");
+        assert_eq!(
+            launcher_minimal["args"]["activity"]["details"],
+            "In Launcher"
+        );
         assert!(launcher_minimal["args"]["activity"].get("state").is_none());
         assert!(launcher_minimal["args"]["activity"]
             .get("timestamps")

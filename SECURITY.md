@@ -2,12 +2,12 @@
 
 ## Supported Versions
 
-Only the latest release on the current beta line receives security fixes and updates:
+Only the latest release on the current release line receives security fixes and updates:
 
 | Version | Supported |
 | :--- | :--- |
-| `1.0.0-beta.x` (latest: `1.0.0-beta.6`) | Yes |
-| `< 1.0.0-beta.1` | No |
+| `1.0.x` | Yes |
+| `< 1.0.0` | No |
 
 ## Reporting a Vulnerability
 

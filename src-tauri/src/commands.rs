@@ -254,22 +254,54 @@ fn clear_dir_contents(path: &Path) -> u64 {
     freed
 }
 
+fn safe_ephemeral_subdir(game_dir: &Path, rel: &str) -> Option<PathBuf> {
+    let mut current = game_dir.to_path_buf();
+    for component in Path::new(rel).components() {
+        let std::path::Component::Normal(part) = component else {
+            return None;
+        };
+        current.push(part);
+        let meta = std::fs::symlink_metadata(&current).ok()?;
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            return None;
+        }
+    }
+    let canonical_root = std::fs::canonicalize(game_dir).ok()?;
+    let canonical_target = std::fs::canonicalize(&current).ok()?;
+    if canonical_target.starts_with(&canonical_root) && canonical_target != canonical_root {
+        Some(canonical_target)
+    } else {
+        None
+    }
+}
+
 fn compute_instance_disk_usage(game_dir: &Path, clean: bool) -> InstanceDiskUsage {
     let mut cleaned_bytes = 0u64;
     if clean {
         for rel in ["logs", "crash-reports"] {
-            cleaned_bytes = cleaned_bytes.saturating_add(clear_dir_contents(&game_dir.join(rel)));
+            if let Some(dir) = safe_ephemeral_subdir(game_dir, rel) {
+                cleaned_bytes = cleaned_bytes.saturating_add(clear_dir_contents(&dir));
+            }
         }
         for rel in INSTANCE_CACHE_SUBDIRS {
-            cleaned_bytes = cleaned_bytes.saturating_add(clear_dir_contents(&game_dir.join(rel)));
+            if let Some(dir) = safe_ephemeral_subdir(game_dir, rel) {
+                cleaned_bytes = cleaned_bytes.saturating_add(clear_dir_contents(&dir));
+            }
         }
     }
 
-    let logs_bytes = dir_size_recursive(&game_dir.join("logs"));
-    let crash_reports_bytes = dir_size_recursive(&game_dir.join("crash-reports"));
-    let cache_bytes = INSTANCE_CACHE_SUBDIRS
-        .iter()
-        .fold(0u64, |acc, rel| acc.saturating_add(dir_size_recursive(&game_dir.join(rel))));
+    let logs_bytes = safe_ephemeral_subdir(game_dir, "logs")
+        .map(|d| dir_size_recursive(&d))
+        .unwrap_or(0);
+    let crash_reports_bytes = safe_ephemeral_subdir(game_dir, "crash-reports")
+        .map(|d| dir_size_recursive(&d))
+        .unwrap_or(0);
+    let cache_bytes = INSTANCE_CACHE_SUBDIRS.iter().fold(0u64, |acc, rel| {
+        let sz = safe_ephemeral_subdir(game_dir, rel)
+            .map(|d| dir_size_recursive(&d))
+            .unwrap_or(0);
+        acc.saturating_add(sz)
+    });
     let total_bytes = dir_size_recursive(game_dir);
 
     InstanceDiskUsage {
@@ -1041,12 +1073,15 @@ mod tests {
         std::fs::create_dir_all(root.join("crash-reports")).unwrap();
         std::fs::create_dir_all(root.join(".cache/sub")).unwrap();
         std::fs::create_dir_all(root.join("config")).unwrap();
+        std::fs::create_dir_all(root.join("mods")).unwrap();
         std::fs::create_dir_all(root.join("saves/world")).unwrap();
 
         std::fs::write(root.join("logs/latest.log"), vec![b'a'; 128]).unwrap();
         std::fs::write(root.join("crash-reports/crash.txt"), vec![b'b'; 64]).unwrap();
         std::fs::write(root.join(".cache/sub/item.bin"), vec![b'c'; 256]).unwrap();
         std::fs::write(root.join("config/options.toml"), b"keep=true").unwrap();
+        std::fs::write(root.join("options.txt"), b"fov:90").unwrap();
+        std::fs::write(root.join("mods/sodium.jar"), b"mod").unwrap();
         std::fs::write(root.join("saves/world/level.dat"), b"world").unwrap();
 
         let before = compute_instance_disk_usage(root, false);
@@ -1062,6 +1097,8 @@ mod tests {
         assert_eq!(after.cache_bytes, 0);
         assert_eq!(after.cleaned_bytes, 128 + 64 + 256);
         assert!(root.join("config/options.toml").exists());
+        assert!(root.join("options.txt").exists());
+        assert!(root.join("mods/sodium.jar").exists());
         assert!(root.join("saves/world/level.dat").exists());
     }
 }

@@ -167,6 +167,19 @@ impl InstanceManager {
         }
         let ram_min = req.ram_min_mb.clamp(512, 32768);
         let ram_max = req.ram_max_mb.clamp(ram_min, 32768);
+        let jvm_args = validate_instance_text_field(&req.jvm_args, "JVM arguments")?;
+        let java_path_override = match req.java_path_override.as_deref() {
+            Some(raw) => {
+                let cleaned = validate_instance_text_field(raw, "Java path override")?;
+                if cleaned.is_empty() {
+                    None
+                } else {
+                    Some(cleaned)
+                }
+            }
+            None => None,
+        };
+        let quick_connect_server = validate_quick_connect_field(req.quick_connect_server)?;
 
         let id = Uuid::new_v4().to_string();
         let game_dir = self.paths.instance_dir(&id);
@@ -193,7 +206,7 @@ impl InstanceManager {
             },
             ram_min_mb: ram_min,
             ram_max_mb: ram_max,
-            jvm_args: req.jvm_args.trim().to_string(),
+            jvm_args,
             game_dir: game_dir.to_string_lossy().to_string(),
             width: req.width.filter(|&v| v > 0),
             height: req.height.filter(|&v| v > 0),
@@ -203,14 +216,8 @@ impl InstanceManager {
             signature_pack_id: req.signature_pack_id,
             total_playtime_secs: 0,
             java_major_override: req.java_major_override,
-            java_path_override: req
-                .java_path_override
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty()),
-            quick_connect_server: req
-                .quick_connect_server
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty()),
+            java_path_override,
+            quick_connect_server,
         };
 
         let _guard = self.io_lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -235,6 +242,19 @@ impl InstanceManager {
         }
         let ram_min = req.ram_min_mb.clamp(512, 32768);
         let ram_max = req.ram_max_mb.clamp(ram_min, 32768);
+        let jvm_args = validate_instance_text_field(&req.jvm_args, "JVM arguments")?;
+        let java_path_override = match req.java_path_override.as_deref() {
+            Some(raw) => {
+                let cleaned = validate_instance_text_field(raw, "Java path override")?;
+                if cleaned.is_empty() {
+                    None
+                } else {
+                    Some(cleaned)
+                }
+            }
+            None => None,
+        };
+        let quick_connect_server = validate_quick_connect_field(req.quick_connect_server)?;
 
         let _guard = self.io_lock.lock().unwrap_or_else(|e| e.into_inner());
         let mut list = self.read_raw()?;
@@ -255,17 +275,11 @@ impl InstanceManager {
         };
         target.ram_min_mb = ram_min;
         target.ram_max_mb = ram_max;
-        target.jvm_args = req.jvm_args.trim().to_string();
+        target.jvm_args = jvm_args;
         target.width = req.width.filter(|&v| v > 0);
         target.height = req.height.filter(|&v| v > 0);
-        target.java_path_override = req
-            .java_path_override
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
-        target.quick_connect_server = req
-            .quick_connect_server
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
+        target.java_path_override = java_path_override;
+        target.quick_connect_server = quick_connect_server;
         target.mod_count = count_mods_in_dir(Path::new(&target.game_dir));
 
         let updated = target.clone();
@@ -288,8 +302,15 @@ impl InstanceManager {
         };
 
         let dir = Path::new(&removed.game_dir);
-        if dir.exists() && dir.starts_with(self.paths.instances_root()) {
-            std::fs::remove_dir_all(dir)?;
+        let root = self.paths.instances_root();
+        if dir.exists() && root.exists() {
+            if let (Ok(canonical_dir), Ok(canonical_root)) =
+                (std::fs::canonicalize(dir), std::fs::canonicalize(&root))
+            {
+                if canonical_dir.starts_with(&canonical_root) && canonical_dir != canonical_root {
+                    std::fs::remove_dir_all(canonical_dir)?;
+                }
+            }
         }
         Ok(())
     }
@@ -391,6 +412,32 @@ impl InstanceManager {
         }
         Ok(())
     }
+}
+
+fn validate_instance_text_field(raw: &str, field_name: &str) -> LauncherResult<String> {
+    let trimmed = raw.trim();
+    if trimmed.contains(['\0', '\r', '\n']) {
+        return Err(LauncherError::InvalidInput(format!(
+            "{field_name} cannot contain newline or NUL characters."
+        )));
+    }
+    Ok(trimmed.to_string())
+}
+
+fn validate_quick_connect_field(raw: Option<String>) -> LauncherResult<Option<String>> {
+    let Some(value) = raw else {
+        return Ok(None);
+    };
+    let trimmed = validate_instance_text_field(&value, "Quick-connect server")?;
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if crate::core::launcher::parse_quick_connect_server(&trimmed).is_none() {
+        return Err(LauncherError::InvalidInput(
+            "Invalid quick-connect server address. Use host, host:port, or [ipv6]:port.".into(),
+        ));
+    }
+    Ok(Some(trimmed))
 }
 
 pub fn validate_safe_filename(file_name: &str) -> LauncherResult<()> {
@@ -530,5 +577,98 @@ mod tests {
         assert!(validate_safe_mod_filename("a\0b.jar").is_err());
         assert!(validate_safe_mod_filename(".").is_err());
         assert!(validate_safe_mod_filename("config.json").is_err());
+    }
+
+    #[test]
+    fn rejects_invalid_quick_connect_and_control_chars_on_create_and_update() {
+        let tmp = tempdir().unwrap();
+        let paths = AppPaths::with_base(tmp.path().to_path_buf()).unwrap();
+        let mgr = InstanceManager::new(paths);
+
+        let bad_server = mgr.create(CreateInstanceRequest {
+            name: "Bad Server".into(),
+            mc_version: "1.21.4".into(),
+            loader: ModLoaderKind::Vanilla,
+            loader_version: None,
+            ram_min_mb: 1024,
+            ram_max_mb: 2048,
+            jvm_args: String::new(),
+            width: None,
+            height: None,
+            signature_pack_id: None,
+            java_major_override: None,
+            java_path_override: None,
+            quick_connect_server: Some("--demo".into()),
+        });
+        assert!(bad_server.is_err());
+
+        let bad_jvm = mgr.create(CreateInstanceRequest {
+            name: "Bad JVM".into(),
+            mc_version: "1.21.4".into(),
+            loader: ModLoaderKind::Vanilla,
+            loader_version: None,
+            ram_min_mb: 1024,
+            ram_max_mb: 2048,
+            jvm_args: "-XX:+UseG1GC\n-Xmx8G".into(),
+            width: None,
+            height: None,
+            signature_pack_id: None,
+            java_major_override: None,
+            java_path_override: None,
+            quick_connect_server: None,
+        });
+        assert!(bad_jvm.is_err());
+
+        let created = mgr
+            .create(CreateInstanceRequest {
+                name: "Valid".into(),
+                mc_version: "1.21.4".into(),
+                loader: ModLoaderKind::Vanilla,
+                loader_version: None,
+                ram_min_mb: 1024,
+                ram_max_mb: 2048,
+                jvm_args: String::new(),
+                width: None,
+                height: None,
+                signature_pack_id: None,
+                java_major_override: None,
+                java_path_override: None,
+                quick_connect_server: None,
+            })
+            .unwrap();
+
+        assert!(mgr
+            .update(UpdateInstanceRequest {
+                id: created.id.clone(),
+                name: "Valid".into(),
+                mc_version: "1.21.4".into(),
+                loader: ModLoaderKind::Vanilla,
+                loader_version: None,
+                ram_min_mb: 1024,
+                ram_max_mb: 2048,
+                jvm_args: String::new(),
+                width: None,
+                height: None,
+                java_path_override: None,
+                quick_connect_server: Some("[not-ipv6]:25565".into()),
+            })
+            .is_err());
+
+        assert!(mgr
+            .update(UpdateInstanceRequest {
+                id: created.id,
+                name: "Valid".into(),
+                mc_version: "1.21.4".into(),
+                loader: ModLoaderKind::Vanilla,
+                loader_version: None,
+                ram_min_mb: 1024,
+                ram_max_mb: 2048,
+                jvm_args: "bad\0arg".into(),
+                width: None,
+                height: None,
+                java_path_override: None,
+                quick_connect_server: None,
+            })
+            .is_err());
     }
 }
