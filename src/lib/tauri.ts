@@ -539,6 +539,7 @@ export const api = {
       modCount: 0,
       signaturePackId: req.signaturePackId ?? null,
       javaPathOverride: req.javaPathOverride?.trim() || null,
+      quickConnectServer: req.quickConnectServer?.trim() || null,
     };
     list.unshift(created);
     writeStorage(STORAGE_KEYS.instances, list);
@@ -562,6 +563,7 @@ export const api = {
       width: req.width,
       height: req.height,
       javaPathOverride: req.javaPathOverride?.trim() || null,
+      quickConnectServer: req.quickConnectServer?.trim() || null,
     };
     list[idx] = updated;
     writeStorage(STORAGE_KEYS.instances, list);

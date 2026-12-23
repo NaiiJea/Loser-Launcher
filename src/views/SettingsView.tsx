@@ -11,7 +11,7 @@ import {
 import { api, formatError } from '../lib/tauri';
 import { BentoCard } from '../components/BentoCard';
 import { JavaRuntimeSelector } from '../components/JavaRuntimeSelector';
-import { AccountBadge, PlayerAvatar } from '../components/Sidebar';
+import { AccountBadge, PlayerAvatar } from '../components/AccountAvatar';
 import { MicrosoftMark } from '../components/MicrosoftLoginModal';
 import { TQQ_ACCENTS, type TqqAccentId } from '../App';
 import type {

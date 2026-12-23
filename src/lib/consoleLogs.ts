@@ -50,10 +50,23 @@ export function countConsoleLogsByLevel(
 export function redactConsoleLine(line: string): string {
   let out = line;
 
-  // --accessToken <val> / --accessToken=<val> and --session <val> / --session=<val>
+  // --accessToken / --session / --quickPlayMultiplayer / --server flags
   out = out.replace(
-    /(--(?:accessToken|session)(?:=|\s+)["']?)(?!\[REDACTED\])([^\s"',;}\])]+)/g,
+    /(--(?:accessToken|session|quickPlayMultiplayer|server)(?:=|\s+)["']?)(?!\[REDACTED\])([^\s"',;}\])]+)/g,
     `$1${REDACTED}`
+  );
+
+  // Minecraft connection logs: Connecting to <host>, <port> / <host>:<port>
+  out = out.replace(
+    /(\bConnecting to\s+)(?!\[REDACTED\])(\[[0-9a-fA-F:]+](?::\d{1,5})?|[^\s,;"'()[\]{}]+)/gi,
+    `$1${REDACTED}`
+  );
+
+  // Bracketed IPv6:port and IPv4:port endpoints (does not match bare version strings like 1.21.4)
+  out = out.replace(/\[[0-9a-fA-F:]*:[0-9a-fA-F:]+\]:\d{1,5}\b/g, REDACTED);
+  out = out.replace(
+    /(?<![A-Za-z0-9.])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d):\d{1,5}\b/g,
+    REDACTED
   );
 
   // Authorization / Bearer headers (case-insensitive)

@@ -421,8 +421,189 @@ fn redact_sensitive_paths(input: &str) -> String {
     out
 }
 
+fn redact_connecting_to(input: &str) -> String {
+    let mut out = input.to_string();
+    let mut search_from = 0usize;
+    loop {
+        let lower = out[search_from..].to_ascii_lowercase();
+        let Some(rel) = lower.find("connecting to ") else {
+            break;
+        };
+        let start = search_from + rel;
+        let prev_is_ident = out[..start]
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
+        if prev_is_ident {
+            search_from = start + "connecting to ".len();
+            continue;
+        }
+        let after = start + "connecting to ".len();
+        let rest = &out[after..];
+        let ws_len = rest.len() - rest.trim_start().len();
+        let val_start = after + ws_len;
+        if val_start >= out.len() {
+            break;
+        }
+        let val_rest = &out[val_start..];
+        if val_rest.starts_with("[REDACTED]") {
+            search_from = val_start + "[REDACTED]".len();
+            continue;
+        }
+        let val_len = if val_rest.starts_with('[') {
+            if let Some(close) = val_rest.find(']') {
+                let mut end = close + 1;
+                if val_rest[end..].starts_with(':') {
+                    let port_len = val_rest[end + 1..]
+                        .bytes()
+                        .take_while(|b| b.is_ascii_digit())
+                        .count();
+                    if port_len > 0 {
+                        end += 1 + port_len;
+                    }
+                }
+                end
+            } else {
+                val_rest
+                    .find(|c: char| {
+                        c.is_whitespace() || matches!(c, ',' | ';' | '"' | '\'' | ')' | '}')
+                    })
+                    .unwrap_or(val_rest.len())
+            }
+        } else {
+            val_rest
+                .find(|c: char| {
+                    c.is_whitespace()
+                        || matches!(
+                            c,
+                            ',' | ';' | '"' | '\'' | '(' | ')' | '[' | ']' | '{' | '}'
+                        )
+                })
+                .unwrap_or(val_rest.len())
+        };
+        if val_len > 0 {
+            out.replace_range(val_start..val_start + val_len, "[REDACTED]");
+            search_from = val_start + "[REDACTED]".len();
+        } else {
+            search_from = val_start;
+        }
+    }
+    out
+}
+
+fn redact_bracketed_ipv6_ports(input: &str) -> String {
+    let mut out = input.to_string();
+    let mut search_from = 0usize;
+    while let Some(rel) = out[search_from..].find('[') {
+        let start = search_from + rel;
+        let rest = &out[start + 1..];
+        let Some(close_rel) = rest.find(']') else {
+            break;
+        };
+        let inner = &rest[..close_rel];
+        let after_bracket = start + 1 + close_rel + 1;
+        if inner.contains(':')
+            && inner.parse::<std::net::Ipv6Addr>().is_ok()
+            && out[after_bracket..].starts_with(':')
+        {
+            let port_start = after_bracket + 1;
+            let port_len = out[port_start..]
+                .bytes()
+                .take_while(|b| b.is_ascii_digit())
+                .count();
+            let port_end = port_start + port_len;
+            let next_is_word = out[port_end..]
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphanumeric() || c == '.');
+            if (1..=5).contains(&port_len) && !next_is_word {
+                out.replace_range(start..port_end, "[REDACTED]");
+                search_from = start + "[REDACTED]".len();
+                continue;
+            }
+        }
+        search_from = start + 1;
+    }
+    out
+}
+
+fn redact_ipv4_ports(input: &str) -> String {
+    let mut out = input.to_string();
+    let mut i = 0usize;
+    while i < out.len() {
+        let bytes = out.as_bytes();
+        if !bytes[i].is_ascii_digit() {
+            i += 1;
+            continue;
+        }
+        let prev_is_ident_or_dot = out[..i]
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_ascii_alphanumeric() || c == '.');
+        if prev_is_ident_or_dot {
+            i += 1;
+            continue;
+        }
+        let mut cursor = i;
+        let mut valid_ipv4 = true;
+        for octet_idx in 0..4 {
+            let dig_start = cursor;
+            while cursor < bytes.len() && bytes[cursor].is_ascii_digit() {
+                cursor += 1;
+            }
+            let dig_len = cursor - dig_start;
+            if !(1..=3).contains(&dig_len) {
+                valid_ipv4 = false;
+                break;
+            }
+            let Ok(val) = out[dig_start..cursor].parse::<u16>() else {
+                valid_ipv4 = false;
+                break;
+            };
+            if val > 255 {
+                valid_ipv4 = false;
+                break;
+            }
+            if octet_idx < 3 {
+                if cursor < bytes.len() && bytes[cursor] == b'.' {
+                    cursor += 1;
+                } else {
+                    valid_ipv4 = false;
+                    break;
+                }
+            }
+        }
+        if valid_ipv4 && cursor < bytes.len() && bytes[cursor] == b':' {
+            let port_start = cursor + 1;
+            let mut port_end = port_start;
+            while port_end < bytes.len() && bytes[port_end].is_ascii_digit() {
+                port_end += 1;
+            }
+            let port_len = port_end - port_start;
+            let next_is_word = out[port_end..]
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphanumeric() || c == '.');
+            if (1..=5).contains(&port_len) && !next_is_word {
+                out.replace_range(i..port_end, "[REDACTED]");
+                i += "[REDACTED]".len();
+                continue;
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+fn redact_server_endpoints(input: &str) -> String {
+    let out = redact_connecting_to(input);
+    let out = redact_bracketed_ipv6_ports(&out);
+    redact_ipv4_ports(&out)
+}
+
 /// Redact sensitive secrets (access tokens, `--accessToken`, `Bearer` headers,
-/// JWTs, and user home paths) from log lines before storing, copying, or exporting.
+/// JWTs, server endpoints/IPs, and user home paths) from log lines before storing,
+/// copying, or exporting.
 pub fn redact_secrets(line: &str, secrets: &[String]) -> String {
     let mut out = line.to_string();
     for secret in secrets {
@@ -432,10 +613,13 @@ pub fn redact_secrets(line: &str, secrets: &[String]) -> String {
     }
     out = redact_flag_values(&out, "--accessToken");
     out = redact_flag_values(&out, "--session");
+    out = redact_flag_values(&out, "--quickPlayMultiplayer");
+    out = redact_flag_values(&out, "--server");
     out = redact_bearer_tokens(&out);
     out = redact_key_value_tokens(&out);
     out = redact_token_colon_values(&out);
     out = redact_jwt_tokens(&out);
+    out = redact_server_endpoints(&out);
     out = redact_sensitive_paths(&out);
     out
 }
@@ -544,6 +728,17 @@ pub fn validate_launch_inputs(
     Ok(())
 }
 
+fn is_valid_quick_connect_host(host: &str) -> bool {
+    !host.is_empty()
+        && host.len() <= 253
+        && !host.starts_with('-')
+        && !host.starts_with('.')
+        && !host.ends_with('.')
+        && host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+}
+
 /// Parse an optional quick-connect server address (`host`, `host:port`, or `[ipv6]:port`)
 /// into `(host, optional_port)` for Minecraft's quick-connect launch flags.
 pub fn parse_quick_connect_server(raw: &str) -> Option<(String, Option<u16>)> {
@@ -555,7 +750,7 @@ pub fn parse_quick_connect_server(raw: &str) -> Option<(String, Option<u16>)> {
     if let Some(rest) = trimmed.strip_prefix('[') {
         let end = rest.find(']')?;
         let host = rest[..end].trim();
-        if host.is_empty() {
+        if host.is_empty() || host.parse::<std::net::Ipv6Addr>().is_err() {
             return None;
         }
         let after = &rest[end + 1..];
@@ -575,11 +770,14 @@ pub fn parse_quick_connect_server(raw: &str) -> Option<(String, Option<u16>)> {
 
     if let Some((host, port_str)) = trimmed.split_once(':') {
         if port_str.contains(':') {
-            // Unbracketed IPv6 literal
+            // Unbracketed IPv6 literal — must parse strictly as IPv6
+            if trimmed.parse::<std::net::Ipv6Addr>().is_err() {
+                return None;
+            }
             return Some((trimmed.to_string(), None));
         }
         let host = host.trim();
-        if host.is_empty() {
+        if !is_valid_quick_connect_host(host) {
             return None;
         }
         let p = port_str.parse::<u16>().ok()?;
@@ -589,6 +787,9 @@ pub fn parse_quick_connect_server(raw: &str) -> Option<(String, Option<u16>)> {
         return Some((host.to_string(), Some(p)));
     }
 
+    if !is_valid_quick_connect_host(trimmed) {
+        return None;
+    }
     Some((trimmed.to_string(), None))
 }
 
@@ -1355,6 +1556,39 @@ mod tests {
     }
 
     #[test]
+    fn redacts_server_ips_and_quick_connect_flags_without_touching_versions() {
+        assert_eq!(
+            redact_secrets("--quickPlayMultiplayer play.example.com:25565", &[]),
+            "--quickPlayMultiplayer [REDACTED]"
+        );
+        assert_eq!(
+            redact_secrets("--server 203.0.113.42 --port 25565", &[]),
+            "--server [REDACTED] --port 25565"
+        );
+        assert_eq!(
+            redact_secrets(
+                "[Render thread/INFO]: Connecting to play.private.net, 25565",
+                &[]
+            ),
+            "[Render thread/INFO]: Connecting to [REDACTED], 25565"
+        );
+        assert_eq!(
+            redact_secrets("Connecting to 203.0.113.42, 25565", &[]),
+            "Connecting to [REDACTED], 25565"
+        );
+        assert_eq!(
+            redact_secrets("Couldn't connect to /203.0.113.42:25565", &[]),
+            "Couldn't connect to /[REDACTED]"
+        );
+        assert_eq!(
+            redact_secrets("Endpoint [2001:db8::1]:25565 unreachable", &[]),
+            "Endpoint [REDACTED] unreachable"
+        );
+        let versions = "Starting Minecraft 1.21.4 with Java 21.0.5 (legacy 1.8.0_432) at 12:00:01";
+        assert_eq!(redact_secrets(versions, &[]), versions);
+    }
+
+    #[test]
     fn validates_launch_inputs_for_missing_java_and_invalid_profile() {
         let tmp = tempfile::tempdir().unwrap();
         let java_bin = tmp.path().join("java");
@@ -1515,6 +1749,12 @@ mod tests {
         assert_eq!(parse_quick_connect_server("play.example.com:"), None);
         assert_eq!(parse_quick_connect_server("[]:25565"), None);
         assert_eq!(parse_quick_connect_server("[::1]extra"), None);
+        assert_eq!(parse_quick_connect_server("foo:bar:baz"), None);
+        assert_eq!(parse_quick_connect_server("[not-ipv6]:25565"), None);
+        assert_eq!(parse_quick_connect_server("--demo"), None);
+        assert_eq!(parse_quick_connect_server("play.example.com:0"), None);
+        assert_eq!(parse_quick_connect_server("play.example.com:70000"), None);
+        assert_eq!(parse_quick_connect_server("https://play.example.com"), None);
 
         assert!(!supports_quick_play_multiplayer("1.8.9"));
         assert!(!supports_quick_play_multiplayer("1.19.4"));
@@ -1542,7 +1782,8 @@ mod tests {
         for legacy_ver in ["1.8.9", "1.19.4"] {
             let mut inst = sample_instance(legacy_ver);
             inst.quick_connect_server = Some("play.example.com:25566".into());
-            let built = build_command_args(&inst, &make_bundle(legacy_ver), &offline_session(), ";");
+            let built =
+                build_command_args(&inst, &make_bundle(legacy_ver), &offline_session(), ";");
             let server_idx = built.args.iter().position(|a| a == "--server").unwrap();
             assert_eq!(built.args[server_idx + 1], "play.example.com");
             assert_eq!(built.args[server_idx + 2], "--port");
@@ -1569,7 +1810,8 @@ mod tests {
         for modern_ver in ["1.20.4", "1.21.4", "26.4.1"] {
             let mut inst = sample_instance(modern_ver);
             inst.quick_connect_server = Some("play.example.com:25566".into());
-            let built = build_command_args(&inst, &make_bundle(modern_ver), &offline_session(), ";");
+            let built =
+                build_command_args(&inst, &make_bundle(modern_ver), &offline_session(), ";");
             let qp_idx = built
                 .args
                 .iter()
